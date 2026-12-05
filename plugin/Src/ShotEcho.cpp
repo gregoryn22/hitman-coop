@@ -42,6 +42,16 @@ namespace {
 
         return s_Ref;
     }
+
+    // What the game signals on a firing weapon (3.300, seen in the shots game test): OnFireProjectiles,
+    // OnFireProjectilesLocal and PlayerAllShots, all outputs of the weapon itself.
+    // PlayerAllShots is the game's own "the player fired" (its stats and what its AI makes of the
+    // player): the partner's shot isn't ours, so it isn't played. OnFireProjectilesLocal is the
+    // shot as its shooter sees it; on the stand-in it is a shot someone else fired, which is what
+    // OnFireProjectilesRemote is for.
+    constexpr uint32_t kPlayerAllShots = 0x2b18e8d4;
+    constexpr uint32_t kOnFireProjectilesLocal = 0xe072b47f;
+    constexpr uint32_t kOnFireProjectilesRemote = 0x34b6dd69;
 }
 
 namespace ShotEcho {
@@ -132,10 +142,15 @@ int Replay(ZHM5ItemWeapon* p_Weapon, const std::vector<Signal>& p_Signals) {
     int s_Sent = 0;
 
     for (const Signal& s : p_Signals) {
+        if (s.pin == kPlayerAllShots)
+            continue;
+
         const ZEntityRef s_Ref = PartRef(p_Weapon, s.part);
 
         if (!s_Ref)
             continue;
+
+        const uint32_t s_Pin = s.pin == kOnFireProjectilesLocal ? kOnFireProjectilesRemote : s.pin;
 
         ZObjectRef s_Data;
         float s_Float = 0.f;
@@ -150,9 +165,9 @@ int Replay(ZHM5ItemWeapon* p_Weapon, const std::vector<Signal>& p_Signals) {
         }
 
         if (s.output)
-            s_Ref.SignalOutputPin(s.pin, s_Data);
+            s_Ref.SignalOutputPin(s_Pin, s_Data);
         else
-            s_Ref.SignalInputPin(s.pin, s_Data);
+            s_Ref.SignalInputPin(s_Pin, s_Data);
 
         ++s_Sent;
     }

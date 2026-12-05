@@ -1090,7 +1090,7 @@ def scenario_shots(g, r, ctx):
             fired[:1] or [l for l in g.log()[s0:] if "shot" in l][-3:])
     g.command("shotecho")
     time.sleep(1)
-    test = g.wait_log(r"shots: ours", 5, s0)
+    test = g.wait_log(r"shots +\| ours", 5, s0)
     r.note((test or "(no shotecho line)").split("| ", 1)[-1][:600])
     last = re.search(r"last: (\S+\|\S*)", test or "")
     weapon = re.search(r"\[([0-9A-Fa-f-]{36})\]", fired[0]) if fired else None
@@ -1114,7 +1114,7 @@ def scenario_shots(g, r, ctx):
     time.sleep(1)
     s2 = len(g.log())
     g.command("shotecho")
-    test2 = g.wait_log(r"shots: ours", 5, s2)
+    test2 = g.wait_log(r"shots +\| ours", 5, s2)
     r.note((test2 or "(no shotecho line)").split("| ", 1)[-1][:300])
     played = numbers(test2, r"theirs (\d+) played")
     r.metrics["partner shots played"] = played
