@@ -100,8 +100,10 @@ private:
     DECLARE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext*, bool p_FullyUnloadScene);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalOutputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
+#if COOP_SDK_VERSION >= 40201 // the quicksave hook is new in SDK 4.2 (the 3.280 and 3.240 builds go without)
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveGameMetaData& p_MetaData, TFnSaveStatusCallback* p_Callback,
         TArrayRef<uint32_t> p_ResourceIndices);
+#endif
     // Our mission restarted (or a save of it loaded): the partner's restarts too.
     void OnMissionRestarted(const std::string& p_Scene);
     std::string m_ClearedMission; // the mission a full clear left, until the next scene

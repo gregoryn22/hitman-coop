@@ -335,7 +335,9 @@ void HitmanCoop::Init() {
     // Only for the partner's gunshots (ShotEcho): every pin signalled to the parts of a weapon our
     // 47 is firing, while it fires.
     Hooks::SignalInputPin->AddDetour(this, &HitmanCoop::OnSignalInputPin);
+#if COOP_SDK_VERSION >= 40201
     Hooks::ZSaveSlotManager_QuickSave->AddDetour(this, &HitmanCoop::OnQuickSave);
+#endif
     m_World.m_EventHook = [this](const std::string& p_Name, const std::string& p_Json) { return OnTeamEvent(p_Name, p_Json); };
 
     if (m_Test.Enabled()) {
@@ -2561,6 +2563,7 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, ui
     return HookResult<bool>(HookAction::Continue());
 }
 
+#if COOP_SDK_VERSION >= 40201
 // Quicksave, while together in a mission: refused (unless the player allows saves). A save loaded
 // later reloads only our game: the partner's is restarted from the top for it (see OnLoadScene),
 // and the two then disagree about everything done since the start.
@@ -2581,6 +2584,7 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveG
     m_World.NotifyAs(SdkWorld::ToastKind::Warning, "No saving while together: a save loaded later would only reload your game. (CO-OP > Settings to allow it.)");
     return HookResult<bool>(HookAction::Return(), false);
 }
+#endif
 
 DEFINE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
     std::lock_guard s_Lock(m_SessionMutex);
