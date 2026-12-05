@@ -164,6 +164,7 @@ void SdkWorld::OnSceneCleared() {
     m_ScriptRefs.clear();
     m_NpcPins.clear();
     m_NoiseSpots.clear();
+    m_ShotsLogged = 0;
 
     if (m_Trace)
         m_Trace("scene: cleared");
@@ -6005,6 +6006,8 @@ void SdkWorld::OnPeerMissionEvent(const std::string& p_Name, const std::string& 
         Pulse();
         NotifyAs(ToastKind::Partner, m_PartnerName + " is looking for you: follow the arrow.");
     }
+    else if (p_Name == "Coop_Shot")
+        ApplyPeerShot(p_Json);
     else if (p_Name == "Coop_Regroup")
         NotifyAs(ToastKind::Partner, m_PartnerName + " regrouped with you.");
     else if (p_Name == "ContractEnd")
@@ -6746,6 +6749,128 @@ std::vector<uint64_t> SdkWorld::TakeNoiseClaims() {
 
     m_NoiseSpots.clear();
     return s_Out;
+}
+
+// ---- Gunshots (ShotEcho) ------------------------------------------------------------------------
+
+namespace {
+    std::string WeaponId(const ZHM5ItemWeapon* p_Weapon) {
+        return p_Weapon && p_Weapon->m_pItemConfigDescriptor ? p_Weapon->m_pItemConfigDescriptor->m_ItemID.ToString().c_str() : std::string();
+    }
+
+    std::string WeaponTitle(const ZHM5ItemWeapon* p_Weapon) {
+        return p_Weapon && p_Weapon->m_pItemConfigDescriptor ? p_Weapon->m_pItemConfigDescriptor->m_sTitle.c_str() : std::string("?");
+    }
+}
+
+std::string SdkWorld::OwnShotForPartner(ZHM5ItemWeapon* p_Weapon, const std::vector<ShotEcho::Signal>& p_Signals, bool p_Fired, bool p_MayStartSound) {
+    const uint32_t s_Skipped = ShotEcho::TakeSkippedValues();
+    m_ShotStats.skippedValues += s_Skipped;
+    const std::string s_Weapon = WeaponId(p_Weapon);
+
+    // The first few of each mission in full, in the log: what this game build signals on a firing
+    // weapon is what the partner's game is asked to play.
+    if (m_ShotsLogged < 6) {
+        ++m_ShotsLogged;
+        CoopLog::Fmt(coop::LogLevel::Info, "shot", "our %s [%s] fired (%s, sound %s): %zu pins%s: %s", WeaponTitle(p_Weapon).c_str(), s_Weapon.c_str(),
+            p_Fired ? "fired" : "didn't fire", p_MayStartSound ? "allowed" : "not allowed", p_Signals.size(),
+            s_Skipped ? (", " + std::to_string(s_Skipped) + " with values that can't be sent").c_str() : "", ShotEcho::Describe(p_Signals).c_str());
+    }
+
+    BlackBox::Note("shot", "ours: %zu pins (%s)", p_Signals.size(), s_Weapon.c_str());
+
+    if (p_Signals.empty()) {
+        ++m_ShotStats.sentEmpty;
+        return {};
+    }
+
+    ++m_ShotStats.sent;
+    m_LastShot = coop::GameEvents::EncodeShot(s_Weapon, p_Signals);
+    return m_LastShot;
+}
+
+void SdkWorld::ApplyPeerShot(const std::string& p_Text) {
+    if (!m_PartnerShots) {
+        ++m_ShotStats.off;
+        return;
+    }
+
+    std::string s_Weapon;
+    std::vector<ShotEcho::Signal> s_Signals;
+
+    if (!coop::GameEvents::DecodeShot(p_Text, s_Weapon, s_Signals)) {
+        ++m_ShotStats.bad;
+        BlackBox::Note("shot", "the partner's couldn't be read: %.80s", p_Text.c_str());
+        return;
+    }
+
+    if (!m_InScene || !m_PartnerActor || m_PartnerHidden) {
+        ++m_ShotStats.noStandIn;
+        return;
+    }
+
+    // Played on what the stand-in holds. Another weapon than theirs (the stand-in's hand item
+    // trails theirs by a moment as they draw) still plays: a shot of the wrong gun beats a silent one.
+    auto* s_Held = m_HandSlot.item.m_entityRef ? m_HandSlot.item.m_entityRef.QueryInterface<ZHM5ItemWeapon>() : nullptr;
+
+    if (!s_Held) {
+        ++m_ShotStats.noWeapon;
+        BlackBox::Note("shot", "the partner's (%s): the stand-in holds no weapon (%s)", s_Weapon.c_str(), m_HandSlot.shown.c_str());
+        return;
+    }
+
+    if (WeaponId(s_Held) != s_Weapon)
+        ++m_ShotStats.otherWeapon;
+
+    const int s_Sent = ShotEcho::Replay(s_Held, s_Signals);
+    ++m_ShotStats.played;
+    BlackBox::Note("shot", "the partner's: %d of %zu pins played on the stand-in's %s", s_Sent, s_Signals.size(), WeaponTitle(s_Held).c_str());
+}
+
+std::string SdkWorld::ShotTest(const std::string& p_Arg) {
+    const auto& s = m_ShotStats;
+    char s_Text[320];
+    std::snprintf(s_Text, sizeof(s_Text),
+        "shots: ours %u sent, %u with no pins, %u pins with values left out | theirs %u played (%u on another weapon), "
+        "%u with no stand-in, %u with no weapon in its hand, %u unreadable, %u while off",
+        s.sent, s.sentEmpty, s.skippedValues, s.played, s.otherWeapon, s.noStandIn, s.noWeapon, s.bad, s.off);
+    std::string s_Out = s_Text;
+
+    // shotecho fire: our 47 fires a weapon he has (the one in hand if any), through the game's
+    // FireProjectiles and so through the mod's own detour, as a pull of the trigger would.
+    if (p_Arg == "fire") {
+        const Owner47 s_Owner;
+        ZHM5ItemWeapon* s_Best = nullptr;
+        bool s_BestDrawn = false;
+
+        ForEachItem([&](uint64_t, ZHM5Item* p_Item, const ZEntityRef& p_Ref) {
+            if (!s_Owner.Has(p_Item->m_pOwner))
+                return;
+
+            auto* s_Weapon = p_Ref.QueryInterface<ZHM5ItemWeapon>();
+            const bool s_Drawn = ItemDrawn(p_Item);
+
+            if (s_Weapon && (!s_Best || (s_Drawn && !s_BestDrawn))) {
+                s_Best = s_Weapon;
+                s_BestDrawn = s_Drawn;
+            }
+        }, true);
+
+        if (!s_Best)
+            return "shots: 47 has no weapon to fire";
+
+        const bool s_Fired = Hooks::ZHM5ItemWeapon_FireProjectiles->Call(s_Best, true);
+        s_Out += " | fired our " + WeaponTitle(s_Best) + " [" + WeaponId(s_Best) + "]" + (s_BestDrawn ? " (in hand)" : " (not drawn)") +
+            (s_Fired ? "" : ", the game says it didn't fire");
+    }
+
+    // shotecho replay: our last shot, played on the stand-in as if the partner had fired it.
+    if (p_Arg == "replay" && !m_LastShot.empty()) {
+        ApplyPeerShot(m_LastShot);
+        s_Out += " | replayed our last shot on the stand-in";
+    }
+
+    return s_Out + " | last: " + (m_LastShot.empty() ? "none" : m_LastShot);
 }
 
 // What our 47 set off in the level's script since the last call, told to the partner; and where

@@ -1570,6 +1570,32 @@ TEST(Session_MissionEventsReachPeer) {
     CHECK(d.clientWorld.peerEvents.back() == "ContractEnd:{\"Value\":{}}");
 }
 
+// An automatic weapon's long burst (shots have a rate gate of their own) never keeps a kill from
+// the partner's feed; the burst itself is cut down to the shots' own rate.
+TEST(Session_GunshotsDontCrowdOutKills) {
+    Duo d(29);
+    d.HostLoads(c_Miami, 0);
+    d.Start();
+    d.Step(1.0);
+
+    for (int i = 0; i < 100; ++i)
+        d.host.SendMissionEvent("Coop_Shot", "w|o:0:1");
+
+    d.host.SendMissionEvent("Coop_Kill", "TH|Viktor Novikov");
+    d.Step(0.5);
+
+    size_t s_Shots = 0;
+    bool s_Kill = false;
+
+    for (const auto& s_Event : d.clientWorld.peerEvents) {
+        s_Shots += s_Event.rfind("Coop_Shot:", 0) == 0 ? 1 : 0;
+        s_Kill |= s_Event == "Coop_Kill:TH|Viktor Novikov";
+    }
+
+    CHECK(s_Kill);
+    CHECK(s_Shots >= 30 && s_Shots < 100);
+}
+
 TEST(Session_ItemChangesReachPeer) {
     Duo d(30);
     d.HostLoads(c_Miami, 0);

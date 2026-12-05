@@ -12,6 +12,7 @@
 #include "Log.h"
 #include "PartnerPuppet.h"
 #include "PoseHook.h"
+#include "ShotEcho.h"
 #include "WorldScript.h"
 
 #include "Glacier/EntityFactory.h"
@@ -25,6 +26,7 @@ class ZGlobalOutfitKit;
 class ZTemplateEntityFactory;
 class IItem;
 class IItemBase;
+class ZHM5ItemWeapon;
 
 // IGameWorld backed by the running game through ZHMModSDK. Game thread only,
 // except the toast list which the render thread reads under m_ToastMutex.
@@ -505,6 +507,14 @@ public:
     std::vector<uint64_t> TakeNoiseClaims();
     // Our 47 fired a weapon: the shot and where it lands are noises (see TakeNoiseClaims).
     void OnOwnShot();
+    // The shot as the partner's game plays it (a Coop_Shot event, see ShotEcho), from the pins
+    // the game signalled on our weapon while it fired; empty when there is nothing to play.
+    std::string OwnShotForPartner(ZHM5ItemWeapon* p_Weapon, const std::vector<ShotEcho::Signal>& p_Signals, bool p_Fired, bool p_MayStartSound);
+    // The partner fired: the same pins, on the weapon in the stand-in's hand.
+    void ApplyPeerShot(const std::string& p_Text);
+    void SetPartnerShots(bool p_On) { m_PartnerShots = p_On; }
+    // Test channel: what was recorded and played so far, and the last shot of ours.
+    std::string ShotTest(const std::string& p_Arg);
     // "3 of 35 NPCs ..." for the diagnostics.
     std::string DescribeNpcIds() const;
     std::string ScriptTest(const std::string& p_Arg);
@@ -809,6 +819,14 @@ private:
         bool down = false; // marked already down (a body): not cleared for being down
     };
     bool m_Sounds = true;
+    bool m_PartnerShots = true;
+    // Gunshots (ShotEcho): ours told, theirs played, and why some weren't.
+    struct ShotStats {
+        uint32_t sent = 0, sentEmpty = 0, skippedValues = 0;
+        uint32_t played = 0, noStandIn = 0, noWeapon = 0, otherWeapon = 0, bad = 0, off = 0;
+    } m_ShotStats;
+    std::string m_LastShot;      // our last one, as sent
+    uint32_t m_ShotsLogged = 0;  // in this mission (the first few go to the log in full)
     bool m_Feet = false;
     bool m_ToastKillFeed = true, m_ToastChallenges = true, m_ToastAlerts = true, m_ToastChat = true;
     bool m_PartnerMenuIgnored = false;

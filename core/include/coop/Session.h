@@ -421,6 +421,7 @@ private:
     };
     bool Admit(RateGate& p_Gate, double p_Now, double p_PerSecond, double p_Burst);
     RateGate m_ChatGate, m_MarkGate, m_EventGate;
+    RateGate m_ShotGate; // gunshots (Coop_Shot) apart: automatic fire mustn't crowd out kills
     uint32_t m_FloodDropped = 0;
     double m_FloodToldAt = -100.0;
 

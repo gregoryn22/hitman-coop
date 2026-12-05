@@ -105,3 +105,47 @@ TEST(GameEvents_TallyAndSilentAssassin) {
     c.Reset();
     CHECK(c.State() == MsgPlayerState {});
 }
+
+TEST(GameEvents_ShotsRoundTrip) {
+    const std::vector<ShotSignal> s_Signals = {
+        { true, 0, 0x8a3f02c4u, 0, 0 },
+        { false, 2, 0x1u, 2, 1 },
+        { false, 6, 0xffffffffu, 3, 0x3f800000u },
+    };
+    const std::string s_Text = EncodeShot("2953E9AC-E25B-41AE-AFBF-4A47F86C4F54", s_Signals);
+    CHECK(s_Text == "2953E9AC-E25B-41AE-AFBF-4A47F86C4F54|o:0:8a3f02c4,i:2:1:2:1,i:6:ffffffff:3:3f800000");
+
+    std::string s_Weapon;
+    std::vector<ShotSignal> s_Back;
+    REQUIRE(DecodeShot(s_Text, s_Weapon, s_Back));
+    CHECK(s_Weapon == "2953E9AC-E25B-41AE-AFBF-4A47F86C4F54");
+    CHECK(s_Back == s_Signals);
+
+    // No signals at all is still a shot (one the receiver can only log).
+    CHECK(DecodeShot("abc|", s_Weapon, s_Back) && s_Weapon == "abc" && s_Back.empty());
+}
+
+TEST(GameEvents_ShotsRejectBadInput) {
+    std::string w;
+    std::vector<ShotSignal> s;
+    CHECK(!DecodeShot("", w, s));                        // no weapon field
+    CHECK(!DecodeShot("w|x:0:1", w, s));                 // neither o nor i
+    CHECK(!DecodeShot("w|o:7:1", w, s));                 // no such part
+    CHECK(!DecodeShot("w|o:10:1", w, s));                // part out of range, two digits
+    CHECK(!DecodeShot("w|o:0:123456789", w, s));         // pin over 32 bits
+    CHECK(!DecodeShot("w|o:0:zz", w, s));                // pin not hex
+    CHECK(!DecodeShot("w|o:0:1:5:0", w, s));             // no such value kind
+    CHECK(!DecodeShot("w|o:0:1:2", w, s));               // a kind without its value
+    CHECK(!DecodeShot("w|o:0:1,", w, s) || s.size() == 1); // a trailing comma adds nothing
+    CHECK(!DecodeShot(std::string(65, 'w') + "|o:0:1", w, s)); // weapon id too long
+
+    std::string s_Many = "w|";
+    for (int i = 0; i < 25; ++i)
+        s_Many += std::string(i ? "," : "") + "o:0:1";
+    CHECK(!DecodeShot(s_Many, w, s)); // more than kMaxShotSignals
+
+    // Encode stops at kMaxShotSignals, so what it makes always decodes.
+    std::vector<ShotSignal> s_Lots(40, ShotSignal { true, 1, 0xabcu, 0, 0 });
+    REQUIRE(DecodeShot(EncodeShot("w", s_Lots), w, s));
+    CHECK(s.size() == kMaxShotSignals);
+}

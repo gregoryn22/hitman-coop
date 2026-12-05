@@ -39,9 +39,9 @@ game gets switched to the right build by itself.
 cmake -S . -B _build -G "Visual Studio 17 2022" -A x64 -DZHMMODSDK_DEVPKG_DIR="$PWD/_deps/devpkg"
 cmake --build _build --config RelWithDebInfo
 cmake --install _build --config RelWithDebInfo --prefix _build/install
-cmake -S . -B _build-3280 -G "Visual Studio 17 2022" -A x64 -DCOOP_SDK=4.1.1 -DZHMMODSDK_DEVPKG_DIR="$PWD/_deps/old-4.1.1/devpkg"
+cmake -S . -B _build-3280 -G "Visual Studio 17 2022" -A x64 "-DCOOP_SDK=4.1.1" -DZHMMODSDK_DEVPKG_DIR="$PWD/_deps/old-4.1.1/devpkg"
 cmake --build _build-3280 --config RelWithDebInfo
-cmake --install _build-3280 --config RelWithDebInfo --prefix _build-3280/install
+cmake --install _build-3280 --config RelWithDebInfo --prefix _build-3280/install --component mod
 
 # 3. Check the DLL will load next to the shipped SDK (exports, imports, SDK ABI, no VC++ runtime)
 ./tools/check-dll.ps1

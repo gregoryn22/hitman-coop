@@ -2,6 +2,7 @@
 
 #include <set>
 #include <string>
+#include <vector>
 
 #include "Protocol.h"
 
@@ -60,6 +61,25 @@ namespace GameEvents {
     // The team's Silent Assassin rating from both players' stats: empty while it holds, else the
     // first reason it doesn't. Unofficial: worked out the way the game scores it, from its events.
     std::string SilentAssassinBroken(const MsgPlayerState& p_A, const MsgPlayerState& p_B);
+
+    // A pin the game signalled on a part of a weapon as it fired (see the plugin's ShotEcho).
+    struct ShotSignal {
+        bool output = false; // an output pin of that part (else an input pin)
+        uint8_t part = 0;    // which part of the weapon (ShotEcho::Part)
+        uint32_t pin = 0;
+        int kind = 0;        // the kind of value it carried (WorldScript::ValueKind, 1-4), 0: none
+        uint32_t bits = 0;   // that value
+
+        bool operator==(const ShotSignal&) const = default;
+    };
+
+    constexpr size_t kMaxShotSignals = 24;
+    constexpr uint8_t kShotParts = 7;
+
+    // A shot for the partner (a "Coop_Shot" event): "<weapon repository id>|o:1:8a3f02c4,i:2:1c:2:1".
+    // Decode is strict: a bad field, too many signals or an unknown part fails the whole shot.
+    std::string EncodeShot(const std::string& p_Weapon, const std::vector<ShotSignal>& p_Signals);
+    bool DecodeShot(const std::string& p_Text, std::string& p_Weapon, std::vector<ShotSignal>& p_Signals);
 }
 
 } // namespace coop

@@ -10,6 +10,7 @@
 #include "Log.h"
 #include "PoseHook.h"
 #include "TypeDump.h"
+#include "ShotEcho.h"
 
 #include <Windows.h>
 
@@ -117,6 +118,12 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
 
     w.modSum += p_ModMs;
     w.modMax = std::max(w.modMax, p_ModMs);
+
+    // Paused (our menu, or held for the partner or for the start): the game runs no AI at all,
+    // so a window with a pause in it can show no skips without anything being wrong.
+    if (GamePause::MenuOpen() || GamePause::Holding())
+        ++w.pausedFrames;
+
     const double s_Span = p_Now - w.since;
 
     if (s_Span < 10.0)
@@ -142,7 +149,9 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
             "%zu puppets, their AI skipped %u times%s%s",
             w.frames / s_Span, w.frameSum / w.frames * 1000.0, w.frameMax * 1000.0, w.modSum / w.frames, w.modMax,
             m_SlowMode ? ", slow-PC mode" : "", m_World.IsInScene() ? "yes" : "no", s_Puppets, s_SkippedNow,
-            s_Puppets > 0 && s_SkippedNow == 0 ? " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)" : "",
+            s_Puppets == 0 || s_SkippedNow > 0 ? ""
+            : w.pausedFrames > 0 ? " (the game was paused, so no AI ran)"
+                                 : " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)",
             s_PinText);
 
     const uint32_t s_Empty = CrashGuards::EmptySlots();
@@ -309,6 +318,9 @@ void HitmanCoop::Init() {
     // The script sync (WorldScript.h). [sync] scripted_actions = false: watched, never shared.
     WorldScript::SetShared(GetSettingBool("sync", "scripted_actions", true));
     Hooks::SignalOutputPin->AddDetour(this, &HitmanCoop::OnSignalOutputPin);
+    // Only for the partner's gunshots (ShotEcho): every pin signalled to the parts of a weapon our
+    // 47 is firing, while it fires.
+    Hooks::SignalInputPin->AddDetour(this, &HitmanCoop::OnSignalInputPin);
     m_World.m_EventHook = [this](const std::string& p_Name, const std::string& p_Json) { return OnTeamEvent(p_Name, p_Json); };
 
     if (m_Test.Enabled()) {
@@ -620,6 +632,7 @@ void HitmanCoop::LoadSettings() {
     m_HidePartnerKills = GetSettingBool("online", "hide_partner_kills_from_game", false);
     m_ShowRadar = GetSettingBool("general", "show_radar", true);
     m_Sounds = GetSettingBool("general", "sounds", true);
+    m_PartnerShots = GetSettingBool("general", "partner_gunshots", true);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -724,6 +737,7 @@ void HitmanCoop::ApplySettings() {
     m_CorrectNpcsSetting = m_CorrectNpcs;
     m_LocalBubbleSetting = m_LocalBubble;
     m_SoundsSetting = m_Sounds;
+    m_PartnerShotsSetting = m_PartnerShots;
     m_HotkeysSetting = m_Hotkeys;
     m_WaitForPartnerSetting = m_WaitForPartner;
     m_StreamerSetting = m_Streamer;
@@ -784,6 +798,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingBool("general", "auto_reconnect", m_AutoReconnect);
     SetSettingBool("general", "show_radar", m_ShowRadar);
     SetSettingBool("general", "sounds", m_Sounds);
+    SetSettingBool("general", "partner_gunshots", m_PartnerShots);
     SetSettingBool("general", "hotkeys", m_Hotkeys);
     SetSettingBool("general", "start_together", m_WaitForPartner);
     SetSettingInt("general", "hud_corner", m_HudCorner);
@@ -1550,6 +1565,7 @@ void HitmanCoop::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
     m_World.SetViewSize(m_ViewWidth, m_ViewHeight);
     m_World.SetPauseTogether(m_PauseTogetherSetting);
     m_World.SetSounds(m_SoundsSetting);
+    m_World.SetPartnerShots(m_PartnerShotsSetting);
     m_World.SetFeet(m_FeetSetting);
     m_World.SetMarkRules(m_MarkSecondsSetting.load(), m_MaxMarksSetting.load());
     m_World.m_ListTargets = m_TargetAssistSetting;
@@ -2067,6 +2083,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
             m_Test.Trace("victim: " + m_World.DescribeVictim());
         else if (s_Verb == "guards")
             m_World.AddPartnerGuards();
+        else if (s_Verb == "shotecho")
+            m_Test.Trace(m_World.ShotTest(s_Arg));
         else if (s_Verb == "herosuit")
             m_World.SetHeroSuitStandIn(s_Arg != "off");
         else if (s_Verb == "noguards")
@@ -2504,6 +2522,23 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalOutputPin, ZEntityRef p_Entity, u
         std::memcpy(&s_Bits, p_Data.GetData(), sizeof(s_Bits));
 
     WorldScript::OnOutputPin(p_Entity.m_pObj, p_PinId, s_Kind, s_Bits, s_Type);
+
+    // A pin of the weapon our 47 is firing: part of the shot for the partner. What it sets off
+    // through the weapon's template comes with it, so isn't recorded again.
+    if (ShotEcho::OnPin(true, p_Entity, p_PinId, p_Data)) {
+        ShotEcho::Nested s_Nested;
+        return HookResult<bool>(HookAction::Return(), p_Hook->CallOriginal(p_Entity, p_PinId, p_Data));
+    }
+
+    return HookResult<bool>(HookAction::Continue());
+}
+
+DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data) {
+    if (ShotEcho::OnPin(false, p_Entity, p_PinId, p_Data)) {
+        ShotEcho::Nested s_Nested;
+        return HookResult<bool>(HookAction::Return(), p_Hook->CallOriginal(p_Entity, p_PinId, p_Data));
+    }
+
     return HookResult<bool>(HookAction::Continue());
 }
 
@@ -2561,16 +2596,33 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnActorHit, IBaseCharacter* th, const SHi
 
 // Our 47 fired: the calm NPCs by the shot and where the bullet lands are ours to run, so they
 // hear it here and come to look (they were the partner's puppets, deaf in our game: the partner's
-// shots made no noise, seen in Sniper Assassin distractions).
+// shots made no noise, seen in Sniper Assassin distractions). And the pins the game signals on
+// the weapon as it fires (its sound, its muzzle flash) are recorded, for the partner's game to
+// play the shot on the stand-in's weapon (ShotEcho).
 DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnFireProjectiles, ZHM5ItemWeapon* th, bool p_MayStartSound) {
-    if (th) {
-        const auto s_Local = SDK()->GetLocalPlayer();
+    if (!th)
+        return HookResult<bool>(HookAction::Continue());
 
-        if (s_Local && th->m_pOwner == s_Local.m_entityRef)
-            m_World.OnOwnShot();
+    const auto s_Local = SDK()->GetLocalPlayer();
+
+    if (!s_Local || th->m_pOwner != s_Local.m_entityRef)
+        return HookResult<bool>(HookAction::Continue());
+
+    m_World.OnOwnShot();
+    ShotEcho::BeginRecording(th);
+    const bool s_Fired = p_Hook->CallOriginal(th, p_MayStartSound);
+    const std::vector<ShotEcho::Signal> s_Signals = ShotEcho::EndRecording();
+    const std::string s_Shot = m_World.OwnShotForPartner(th, s_Signals, s_Fired, p_MayStartSound);
+
+    // Sent at once, and only while together: a shot kept for later would play out of nowhere.
+    if (!s_Shot.empty()) {
+        std::lock_guard s_Lock(m_SessionMutex);
+
+        if (m_Session && m_FrameStatus.synced)
+            m_Session->SendMissionEvent("Coop_Shot", s_Shot);
     }
 
-    return HookResult<bool>(HookAction::Continue());
+    return HookResult<bool>(HookAction::Return(), s_Fired);
 }
 
 // A body stripped (or dressed) in our game: the partner's game does the same (see SdkWorld).
