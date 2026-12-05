@@ -1067,7 +1067,62 @@ def scenario_installers(r, ctx):
         r.check(f"installers: Linux, game {version}: uninstall leaves only the game", out.returncode == 0 and left == ["HITMAN3.exe"], left[:5])
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup}
+def scenario_shots(g, r, ctx):
+    """The partner's gunshots (ShotEcho): 47 fires his weapon (through the game's FireProjectiles,
+    so through the mod's detour): the pins the game signals on the weapon are recorded and logged;
+    the bot holds the same weapon and sends that shot back: it is played on the stand-in's weapon."""
+    scenario_bodies_setup(g, r, ctx)
+    p = ctx["partner"]
+    p.send("front")
+    time.sleep(2)
+
+    # Our shots: what the game signals on a firing weapon.
+    s0 = len(g.log())
+    for _ in range(3):
+        g.command("shotecho fire")
+        time.sleep(1.2)
+    fired = [l for l in g.log()[s0:] if re.search(r"\| our .* fired \(", l)]
+    for l in fired[:3]:
+        r.note(l.split("| ", 1)[-1][:400])
+    pins = numbers(fired[0] if fired else None, r"\): (\d+) pins")
+    r.metrics["pins recorded on our shot"] = pins
+    r.check("our shot is recorded: the game signals pins on the firing weapon", bool(fired) and pins is not None and pins[0] > 0,
+            fired[:1] or [l for l in g.log()[s0:] if "shot" in l][-3:])
+    g.command("shotecho")
+    time.sleep(1)
+    test = g.wait_log(r"shots: ours", 5, s0)
+    r.note((test or "(no shotecho line)").split("| ", 1)[-1][:600])
+    last = re.search(r"last: (\S+\|\S*)", test or "")
+    weapon = re.search(r"\[([0-9A-Fa-f-]{36})\]", fired[0]) if fired else None
+    r.check("the shot is ready to send (encoded)", last is not None and weapon is not None, test)
+    if not last or not weapon:
+        return
+
+    # The bot holds the same weapon, and fires that shot: our stand-in plays it.
+    s1 = len(g.log())
+    p.send("hold " + weapon.group(1))
+    held = g.wait_log(r"in the stand-in's hand", 15, s1)
+    r.check("the stand-in holds the bot's weapon", held is not None, held)
+    time.sleep(2)
+    g.shot("shots-standin-armed")
+    for i in range(3):
+        p.send("event Coop_Shot " + last.group(1))
+        if i == 0:
+            time.sleep(0.05)
+            g.shot("shots-standin-firing")
+        time.sleep(1.0)
+    time.sleep(1)
+    s2 = len(g.log())
+    g.command("shotecho")
+    test2 = g.wait_log(r"shots: ours", 5, s2)
+    r.note((test2 or "(no shotecho line)").split("| ", 1)[-1][:300])
+    played = numbers(test2, r"theirs (\d+) played")
+    r.metrics["partner shots played"] = played
+    r.check("the bot's shots are played on the stand-in's weapon", played is not None and played[0] >= 3, test2)
+    r.check("no crash through the shots", g.running() and not os.path.exists(g.cmd + ".crash"))
+
+
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 

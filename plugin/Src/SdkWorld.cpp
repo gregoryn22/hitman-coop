@@ -6836,6 +6836,34 @@ std::string SdkWorld::ShotTest(const std::string& p_Arg) {
         s.sent, s.sentEmpty, s.skippedValues, s.played, s.otherWeapon, s.noStandIn, s.noWeapon, s.bad, s.off);
     std::string s_Out = s_Text;
 
+    // shotecho fire: our 47 fires a weapon he has (the one in hand if any), through the game's
+    // FireProjectiles and so through the mod's own detour, as a pull of the trigger would.
+    if (p_Arg == "fire") {
+        const Owner47 s_Owner;
+        ZHM5ItemWeapon* s_Best = nullptr;
+        bool s_BestDrawn = false;
+
+        ForEachItem([&](uint64_t, ZHM5Item* p_Item, const ZEntityRef& p_Ref) {
+            if (!s_Owner.Has(p_Item->m_pOwner))
+                return;
+
+            auto* s_Weapon = p_Ref.QueryInterface<ZHM5ItemWeapon>();
+            const bool s_Drawn = ItemDrawn(p_Item);
+
+            if (s_Weapon && (!s_Best || (s_Drawn && !s_BestDrawn))) {
+                s_Best = s_Weapon;
+                s_BestDrawn = s_Drawn;
+            }
+        }, true);
+
+        if (!s_Best)
+            return "shots: 47 has no weapon to fire";
+
+        const bool s_Fired = Hooks::ZHM5ItemWeapon_FireProjectiles->Call(s_Best, true);
+        s_Out += " | fired our " + WeaponTitle(s_Best) + " [" + WeaponId(s_Best) + "]" + (s_BestDrawn ? " (in hand)" : " (not drawn)") +
+            (s_Fired ? "" : ", the game says it didn't fire");
+    }
+
     // shotecho replay: our last shot, played on the stand-in as if the partner had fired it.
     if (p_Arg == "replay" && !m_LastShot.empty()) {
         ApplyPeerShot(m_LastShot);
