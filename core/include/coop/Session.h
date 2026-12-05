@@ -99,6 +99,10 @@ public:
     // (p_Kind: MarkKind_*, MarkKind_Remove when they took it back).
     virtual void OnPeerChat(const std::string& /*p_Text*/, bool /*p_Quick*/) {}
     virtual void OnPeerMark(uint64_t /*p_Id*/, const Vec3& /*p_Pos*/, uint8_t /*p_Kind*/) {}
+    // The sync check found this body far from where it lies in the partner's game, twice running:
+    // moved there if the partner's copy is the one that counts (they moved it last, or it fell in
+    // their game). True if it is moved.
+    virtual bool CorrectBody(uint64_t /*p_Id*/, const Transform& /*p_Xf*/) { return false; }
 };
 
 struct SessionConfig {
@@ -174,6 +178,11 @@ struct SessionConfig {
     // Different game builds can still play together; NPCs whose ids differ simply don't sync.
     bool allowGameVersionMismatch = true;
 
+    // The sync check fixes what it finds (twice running, so not what is on its way): an NPC dead in
+    // one game is killed in the other, one knocked out in the game that runs it is knocked out in
+    // the other, a body far off is moved (see IGameWorld::CorrectBody).
+    bool syncCheckFixes = true;
+
     NpcCorrectionPolicy npcPolicy;
 };
 
@@ -193,6 +202,7 @@ struct NpcSyncReport {
     size_t onlyTheirs = 0;     // the partner's game lists it, ours doesn't
     size_t onlyOurs = 0;
     size_t lifeDiffers = 0;    // alive in one game, dead or knocked out in the other
+    size_t fixed = 0;          // put right by this check (SessionConfig::syncCheckFixes)
     std::string worst;         // the worst few, with why
 };
 
@@ -375,6 +385,9 @@ private:
     } m_CheckIn;
     NpcSyncReport m_LastCheck;
     uint16_t m_CheckDone = 0; // the last round finished
+    // What the last check found wrong (an NPC's id: how many checks running): fixed on the second.
+    std::unordered_map<uint64_t, uint8_t> m_CheckStrikes;
+    uint64_t m_CheckFixesTotal = 0;
     void MeasurePuppetDrift();
     std::string LinkSummary() const;
 

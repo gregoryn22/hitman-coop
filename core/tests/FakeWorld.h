@@ -177,6 +177,14 @@ public:
         if (auto s_It = npcs.find(p_Id); s_It != npcs.end())
             s_It->second.flags |= coop::NpcFlag_Pacified;
     }
+    bool CorrectBody(uint64_t p_Id, const coop::Transform& p_Xf) override {
+        ++bodyCorrections[p_Id];
+
+        if (auto s_It = npcs.find(p_Id); s_It != npcs.end())
+            s_It->second.xf.pos = p_Xf.pos;
+
+        return true;
+    }
     void OnPeerChat(const std::string& p_Text, bool p_Quick) override { chat.push_back((p_Quick ? "!" : "") + p_Text); }
     void OnPeerMark(uint64_t p_Id, const coop::Vec3& p_Pos, uint8_t p_Kind) override {
         marks.push_back({ p_Id, p_Pos });
@@ -271,6 +279,7 @@ public:
     bool heldPaused = false;                // held paused for the partner
     int restarts = 0;                       // restarted for the partner
     std::map<uint64_t, int> knockOuts;      // knocked out for the partner
+    std::map<uint64_t, int> bodyCorrections; // moved by the sync check
     std::vector<std::string> chat;          // the partner's lines ("!" first: a quick message)
     std::vector<std::pair<uint64_t, coop::Vec3>> marks;
     std::vector<uint8_t> markKinds;

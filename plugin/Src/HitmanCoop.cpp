@@ -2282,7 +2282,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
            << ",\"guardPuppets\":" << CrashGuards::PuppetCount() << ",\"skippedThinks\":" << CrashGuards::SkippedThinks()
            << ",\"check\":{\"at\":" << s_Status.npcCheck.at << ",\"compared\":" << s_Status.npcCheck.compared << ",\"same\":" << s_Status.npcCheck.same
            << ",\"fewMetres\":" << s_Status.npcCheck.fewMetres << ",\"outOfPlace\":" << s_Status.npcCheck.outOfPlace << ",\"onlyTheirs\":"
-           << s_Status.npcCheck.onlyTheirs << ",\"onlyOurs\":" << s_Status.npcCheck.onlyOurs << ",\"worst\":\""
+           << s_Status.npcCheck.onlyTheirs << ",\"onlyOurs\":" << s_Status.npcCheck.onlyOurs << ",\"lifeDiffers\":" << s_Status.npcCheck.lifeDiffers
+           << ",\"fixed\":" << s_Status.npcCheck.fixed << ",\"worst\":\""
            << TestChannel::Escape(s_Status.npcCheck.worst) << "\"}}";
     s_Json << ",\"log\":{\"level\":\"" << coop::LogLevelName(CoopLog::Level()) << "\",\"path\":\"" << TestChannel::Escape(CoopLog::Path()) << "\"}";
     s_Json << ",\"pose\":{\"hooked\":" << (PoseHook::Installed() ? "true" : "false") << ",\"calls\":" << PoseHook::Calls()

@@ -589,6 +589,48 @@ TEST(Session_SyncCheckMeasuresHowFarApartTheGamesAre) {
     CHECK(HasLogLine(d.hostWorld, "sync check: 9 NPCs in both games"));
 }
 
+// The sync check puts right what it finds, on the second check that finds it: an NPC the client's
+// game has alive again (the host's kill went missing) is killed there; a body lying far from
+// where it lies in the other game is moved (the world decides which copy counts).
+TEST(Session_SyncCheckFixesWhatItFinds) {
+    Duo d(61);
+    d.HostLoads(c_Miami, 10);
+    d.ClientLoads(c_Miami, 10, 0.f);
+    d.hostWorld.player.pos = FakeWorld::Center(0x1000);
+    d.clientWorld.player.pos = d.hostWorld.player.pos + Vec3 { 1.f, 0.f, 0.f };
+    d.Start();
+    REQUIRE(d.StepUntilSynced(2.0));
+    d.Step(1.0);
+
+    d.hostWorld.KillNpc(0x1005);
+    d.hostWorld.KillNpc(0x1006);
+    d.Step(1.0);
+    REQUIRE(!d.clientWorld.npcs[0x1005].Alive());
+    REQUIRE(d.clientWorld.killCalls[0x1005] == 1);
+
+    // Out of step: alive again on the client, and a body 20 m from the host's.
+    d.clientWorld.npcs[0x1005].flags |= NpcFlag_Alive;
+    d.clientWorld.npcs[0x1006].xf.pos = d.clientWorld.npcs[0x1006].xf.pos + Vec3 { 20.f, 0.f, 0.f };
+
+    // One check: found, not fixed yet (it could be on its way).
+    d.Step(11.0);
+    CHECK_MSG(d.clientWorld.killCalls[0x1005] == 1, "killed %d times", d.clientWorld.killCalls[0x1005]);
+    CHECK(d.clientWorld.bodyCorrections[0x1006] == 0);
+
+    // The second: fixed.
+    d.Step(10.0);
+    CHECK_MSG(d.clientWorld.killCalls[0x1005] == 2, "killed %d times", d.clientWorld.killCalls[0x1005]);
+    CHECK(!d.clientWorld.npcs[0x1005].Alive());
+    CHECK(d.clientWorld.bodyCorrections[0x1006] == 1);
+    CHECK(HasLogLine(d.clientWorld, "is dead in the partner's game and was alive here: killed here too"));
+
+    // Off: found, left as it is.
+    d.client.Config().syncCheckFixes = false;
+    d.clientWorld.npcs[0x1006].xf.pos = d.clientWorld.npcs[0x1006].xf.pos + Vec3 { 20.f, 0.f, 0.f };
+    d.Step(25.0);
+    CHECK(d.clientWorld.bodyCorrections[0x1006] == 1);
+}
+
 // The 10-second health line, and nothing at all when the log is quiet.
 TEST(Session_LogsItsHealthEveryTenSeconds) {
     Duo d(59);

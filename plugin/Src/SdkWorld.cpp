@@ -4696,8 +4696,10 @@ void SdkWorld::CollectBodyChanges(std::vector<coop::ItemChange>& p_Out) {
         }
 
         // In our 47's hands (even right after the takedown).
-        if (s_Actor != m_RemoteVictim && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped))
+        if (s_Actor != m_RemoteVictim && (s_Actor->m_bIsBeingDragged || s_Actor->m_bIsBeingDumped)) {
             s_Body.handled = true;
+            s_Body.lastMover = Body::Mover_Us;
+        }
 
         // Where it fell, in each game its own way (a fall takes a few seconds): nothing to tell. The
         // partner's victim moves with their stream.
@@ -4761,6 +4763,35 @@ void SdkWorld::CollectBodyChanges(std::vector<coop::ItemChange>& p_Out) {
     }
 }
 
+// The sync check found this body far from where the partner's lies, twice running (Session's
+// FinishNpcCheck). Ours goes there when theirs is the copy that counts: they moved it last, or
+// nobody has and it fell in their game. Moved out of sight when nobody is near.
+bool SdkWorld::CorrectBody(uint64_t p_Id, const coop::Transform& p_Xf) {
+    ZActor* s_Actor = FindNpc(p_Id);
+
+    if (!s_Actor || s_Actor == m_LocalVictim || s_Actor == m_RemoteVictim || !ActorDown(s_Actor) || s_Actor->m_bIsBeingDragged ||
+        s_Actor->m_bIsBeingDumped || !CanMoveBodies())
+        return false;
+
+    const auto s_It = m_Bodies.find(p_Id);
+
+    if (s_It == m_Bodies.end() || s_It->second.hidden || s_It->second.peerHidden || s_It->second.gone)
+        return false;
+
+    const Body& s_Body = s_It->second;
+    const bool s_Theirs = s_Body.lastMover == Body::Mover_Partner || (s_Body.lastMover == Body::Mover_None && m_DownForPartner.count(p_Id));
+
+    if (!s_Theirs)
+        return false;
+
+    MoveBodyTo(p_Id, s_Actor, p_Xf, true);
+
+    if (m_Trace)
+        m_Trace(std::string("body: ") + s_Actor->m_sActorName.c_str() + " far from where it lies for the partner (sync check): moved there");
+
+    return true;
+}
+
 void SdkWorld::ApplyPeerBody(const coop::ItemChange& p_Change) {
     ZActor* s_Actor = FindNpc(p_Change.id);
 
@@ -4810,6 +4841,7 @@ void SdkWorld::ApplyPeerBody(const coop::ItemChange& p_Change) {
         s_Body.agreed = s_Body.last = p_Change.xf.pos;
         s_Body.stillSince = m_Now;
         s_Body.handled = false;
+        s_Body.lastMover = Body::Mover_Partner;
 
         if (m_Trace) {
             char s_Text[200];

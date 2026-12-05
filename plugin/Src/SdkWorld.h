@@ -95,6 +95,7 @@ public:
     void KnockOutNpc(uint64_t p_Id) override;
     void OnPeerChat(const std::string& p_Text, bool p_Quick) override;
     void OnPeerMark(uint64_t p_Id, const coop::Vec3& p_Pos, uint8_t p_Kind) override;
+    bool CorrectBody(uint64_t p_Id, const coop::Transform& p_Xf) override;
 
     // Notifications come in kinds, each its own colour; the same line again within a few seconds
     // counts up instead of stacking.
@@ -331,6 +332,9 @@ public:
         bool clothKnown = false;
         bool cloth = true;
         bool restTold = false; // where it came to lie, told once (it fell in our game: ours is the one that counts)
+        // Who moved it last (the sync check moves ours where theirs lies only if they did): none
+        // yet, where it fell counts (in the partner's game: theirs).
+        enum Mover : uint8_t { Mover_None, Mover_Us, Mover_Partner } lastMover = Mover_None;
     };
     std::unordered_map<uint64_t, Body> m_Bodies;
     // Bodies we put down for the partner (their kill or knock-out, shown here): where theirs

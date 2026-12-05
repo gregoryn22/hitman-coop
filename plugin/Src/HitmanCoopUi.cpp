@@ -2243,8 +2243,8 @@ std::string HitmanCoop::Diagnostics(const coop::SessionStatus& p_Status) {
 
     if (p_Status.npcCheck.at > 0.0) {
         const auto& c = p_Status.npcCheck;
-        std::snprintf(s_Line, sizeof(s_Line), "Sync check: %zu NPCs in both games, %zu same place, %zu 1-5 m, %zu over 5 m, %zu only theirs, %zu only ours, %zu alive/down differ\n",
-            c.compared, c.same, c.fewMetres, c.outOfPlace, c.onlyTheirs, c.onlyOurs, c.lifeDiffers);
+        std::snprintf(s_Line, sizeof(s_Line), "Sync check: %zu NPCs in both games, %zu same place, %zu 1-5 m, %zu over 5 m, %zu only theirs, %zu only ours, %zu alive/down differ, %zu fixed\n",
+            c.compared, c.same, c.fewMetres, c.outOfPlace, c.onlyTheirs, c.onlyOurs, c.lifeDiffers, c.fixed);
         s_Out << s_Line;
 
         if (!c.worst.empty())
