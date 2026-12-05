@@ -20,7 +20,10 @@ param(
     # certificate file (HITMANCOOP_SIGN_PFX, its password in HITMANCOOP_SIGN_PASSWORD), or Azure
     # Trusted Signing (HITMANCOOP_SIGN_DLIB = the Azure.CodeSigning.Dlib.dll path,
     # HITMANCOOP_SIGN_METADATA = its metadata.json). Without either, the files go out unsigned.
-    [switch]$RequireSigning
+    [switch]$RequireSigning,
+    # Leaves out the self-updater's files (update-<v>\), which must be signed with the release key
+    # (.signing\update-key.blob, never in the repository): for CI and forks, which don't have it.
+    [switch]$NoUpdate
 )
 
 $ErrorActionPreference = "Stop"
@@ -210,6 +213,11 @@ $WhatsNew = Join-Path $Root "installer\WHATSNEW.txt"
 if (-not (Test-Path $WhatsNew)) { throw "installer\WHATSNEW.txt (what's new in $Version, shown in game after an update) is missing." }
 $Notes = (Get-Content $WhatsNew -Raw -Encoding UTF8).Trim()
 if ($Notes -notmatch [regex]::Escape($Version)) { throw "installer\WHATSNEW.txt doesn't mention ${Version}: write what's new in it first." }
+
+if ($NoUpdate) {
+    Write-Host "No update files (-NoUpdate): the downloads are in $OutDir, with nothing for the self-updater."
+    return
+}
 
 $Update = Join-Path $OutDir "update-$Version"
 Remove-Item $Update -Recurse -Force -ErrorAction SilentlyContinue
