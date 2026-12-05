@@ -37,5 +37,7 @@ add_subdirectory("${ZHMMODSDK_DEVPKG_DIR}" "${CMAKE_BINARY_DIR}/zhmmodsdk")
 add_subdirectory(core)
 add_subdirectory(plugin)
 
-install(TARGETS HitmanCoop RUNTIME DESTINATION mods)
-install(TARGETS coop_nettest RUNTIME DESTINATION .)
+# Components: the game 3.280 build only builds and installs the mod (packaging takes the
+# connection test from the main build).
+install(TARGETS HitmanCoop RUNTIME DESTINATION mods COMPONENT mod)
+install(TARGETS coop_nettest RUNTIME DESTINATION . COMPONENT nettest)

@@ -59,7 +59,7 @@ jobs:
                 run: cmake --build _build-3280 --config RelWithDebInfo --target HitmanCoop
 
             -   name: Install (game 3.280)
-                run: cmake --install _build-3280 --config RelWithDebInfo --prefix _build-3280/install
+                run: cmake --install _build-3280 --config RelWithDebInfo --prefix _build-3280/install --component mod
 
             -   name: Package
                 shell: pwsh
