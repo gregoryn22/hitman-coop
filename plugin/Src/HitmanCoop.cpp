@@ -154,6 +154,20 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
                                  : " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)",
             s_PinText);
 
+    // Puppets running their own AI against the partner's positions: NPCs stutter, turn about and
+    // walk off. Said on screen, as it is worth a bug report (the game build may have moved).
+    if (!m_World.IsInScene())
+        m_AiSkipToldThisMission = false;
+
+    m_AiSkipMissed = s_Puppets > 0 && s_SkippedNow == 0 && w.pausedFrames == 0 ? m_AiSkipMissed + 1 : 0;
+
+    if (m_AiSkipMissed >= 2 && !m_AiSkipToldThisMission) {
+        m_AiSkipToldThisMission = true;
+        CoopLog::Fmt(coop::LogLevel::Warn, "perf", "puppets' AI not skipped for %d s: told the player", m_AiSkipMissed * 10);
+        m_World.NotifyAs(SdkWorld::ToastKind::Warning,
+            "Co-op: the partner's NPCs aren't fully under their control here (their AI still runs), so they may stutter. Please send a bug report (CO-OP > About).");
+    }
+
     const uint32_t s_Empty = CrashGuards::EmptySlots();
 
     if (s_Empty != w.emptySlots)
@@ -321,6 +335,9 @@ void HitmanCoop::Init() {
     // Only for the partner's gunshots (ShotEcho): every pin signalled to the parts of a weapon our
     // 47 is firing, while it fires.
     Hooks::SignalInputPin->AddDetour(this, &HitmanCoop::OnSignalInputPin);
+#if COOP_SDK_VERSION >= 40201
+    Hooks::ZSaveSlotManager_QuickSave->AddDetour(this, &HitmanCoop::OnQuickSave);
+#endif
     m_World.m_EventHook = [this](const std::string& p_Name, const std::string& p_Json) { return OnTeamEvent(p_Name, p_Json); };
 
     if (m_Test.Enabled()) {
@@ -633,6 +650,7 @@ void HitmanCoop::LoadSettings() {
     m_ShowRadar = GetSettingBool("general", "show_radar", true);
     m_Sounds = GetSettingBool("general", "sounds", true);
     m_PartnerShots = GetSettingBool("general", "partner_gunshots", true);
+    m_NoSaves = GetSettingBool("general", "no_saves_together", true);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -738,6 +756,7 @@ void HitmanCoop::ApplySettings() {
     m_LocalBubbleSetting = m_LocalBubble;
     m_SoundsSetting = m_Sounds;
     m_PartnerShotsSetting = m_PartnerShots;
+    m_NoSavesSetting = m_NoSaves;
     m_HotkeysSetting = m_Hotkeys;
     m_WaitForPartnerSetting = m_WaitForPartner;
     m_StreamerSetting = m_Streamer;
@@ -799,6 +818,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingBool("general", "show_radar", m_ShowRadar);
     SetSettingBool("general", "sounds", m_Sounds);
     SetSettingBool("general", "partner_gunshots", m_PartnerShots);
+    SetSettingBool("general", "no_saves_together", m_NoSaves);
     SetSettingBool("general", "hotkeys", m_Hotkeys);
     SetSettingBool("general", "start_together", m_WaitForPartner);
     SetSettingInt("general", "hud_corner", m_HudCorner);
@@ -2282,7 +2302,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
            << ",\"guardPuppets\":" << CrashGuards::PuppetCount() << ",\"skippedThinks\":" << CrashGuards::SkippedThinks()
            << ",\"check\":{\"at\":" << s_Status.npcCheck.at << ",\"compared\":" << s_Status.npcCheck.compared << ",\"same\":" << s_Status.npcCheck.same
            << ",\"fewMetres\":" << s_Status.npcCheck.fewMetres << ",\"outOfPlace\":" << s_Status.npcCheck.outOfPlace << ",\"onlyTheirs\":"
-           << s_Status.npcCheck.onlyTheirs << ",\"onlyOurs\":" << s_Status.npcCheck.onlyOurs << ",\"worst\":\""
+           << s_Status.npcCheck.onlyTheirs << ",\"onlyOurs\":" << s_Status.npcCheck.onlyOurs << ",\"lifeDiffers\":" << s_Status.npcCheck.lifeDiffers
+           << ",\"fixed\":" << s_Status.npcCheck.fixed << ",\"worst\":\""
            << TestChannel::Escape(s_Status.npcCheck.worst) << "\"}}";
     s_Json << ",\"log\":{\"level\":\"" << coop::LogLevelName(CoopLog::Level()) << "\",\"path\":\"" << TestChannel::Escape(CoopLog::Path()) << "\"}";
     s_Json << ",\"pose\":{\"hooked\":" << (PoseHook::Installed() ? "true" : "false") << ",\"calls\":" << PoseHook::Calls()
@@ -2541,6 +2562,29 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, ui
 
     return HookResult<bool>(HookAction::Continue());
 }
+
+#if COOP_SDK_VERSION >= 40201
+// Quicksave, while together in a mission: refused (unless the player allows saves). A save loaded
+// later reloads only our game: the partner's is restarted from the top for it (see OnLoadScene),
+// and the two then disagree about everything done since the start.
+DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveGameMetaData& p_MetaData, TFnSaveStatusCallback* p_Callback,
+    TArrayRef<uint32_t> p_ResourceIndices) {
+    bool s_Together = false;
+    {
+        std::lock_guard s_Lock(m_SessionMutex);
+        s_Together = m_Session && m_FrameStatus.synced;
+    }
+
+    if (!m_NoSavesSetting || !s_Together)
+        return HookResult<bool>(HookAction::Continue());
+
+    ++m_SavesBlocked;
+    CoopLog::Fmt(coop::LogLevel::Info, "save", "quicksave refused: together in a mission (%u so far)", m_SavesBlocked);
+    m_Test.Trace("save: quicksave refused (together)");
+    m_World.NotifyAs(SdkWorld::ToastKind::Warning, "No saving while together: a save loaded later would only reload your game. (CO-OP > Settings to allow it.)");
+    return HookResult<bool>(HookAction::Return(), false);
+}
+#endif
 
 DEFINE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
     std::lock_guard s_Lock(m_SessionMutex);

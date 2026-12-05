@@ -1227,6 +1227,7 @@ void Session::OnSyncChanged(bool p_Synced) {
     m_HostNpcs.clear();
     m_NpcSent.clear();
     m_CheckIn = {};
+    m_CheckStrikes.clear();
     m_LastCheck = {};
 }
 
@@ -2028,6 +2029,20 @@ void Session::FinishNpcCheck(double p_Now) {
     std::vector<Off> s_Worst;
     std::unordered_set<uint64_t> s_Seen;
 
+    // Found wrong in this check: how many checks running. Fixed on the second (the first may be
+    // a kill or a knock-out on its way, a body still settling).
+    std::unordered_map<uint64_t, uint8_t> s_Strikes;
+    const auto Strike = [&](uint64_t p_Id) {
+        const auto s_It = m_CheckStrikes.find(p_Id);
+        const uint8_t n = s_It == m_CheckStrikes.end() ? 1 : static_cast<uint8_t>(std::min<int>(s_It->second + 1, 255));
+        s_Strikes[p_Id] = n;
+        return m_Config.syncCheckFixes && n >= 2;
+    };
+    const auto Fixed = [&](uint64_t p_Id, const char* p_What) {
+        ++r.fixed;
+        Log(LogLevel::Info, "check", "sync check: %016llx %s", static_cast<unsigned long long>(p_Id), p_What);
+    };
+
     for (const auto& s_Theirs : m_CheckIn.npcs) {
         s_Seen.insert(s_Theirs.id);
         const auto s_It = s_Ours.find(s_Theirs.id);
@@ -2041,9 +2056,40 @@ void Session::FinishNpcCheck(double p_Now) {
         const bool s_TheirsUp = (s_Theirs.flags & NpcCheck_Alive) && !(s_Theirs.flags & NpcCheck_Pacified);
         const bool s_MineUp = s_Mine.Alive() && !KnockedOut(s_Mine);
 
+        const bool s_TheirsDead = !(s_Theirs.flags & NpcCheck_Alive);
+        const bool s_TheirsOut = !s_TheirsDead && (s_Theirs.flags & NpcCheck_Pacified);
+
         if (s_TheirsUp != s_MineUp) {
             ++r.lifeDiffers;
+
+            // Down there, up here (the other way round is the partner's to fix). Dead counts in
+            // either game: nobody comes back from it. Knocked out, only if their game runs the NPC:
+            // an NPC can wake up, and the game that runs it says whether it has.
+            if (s_MineUp && (s_TheirsDead || (s_TheirsOut && (s_Theirs.flags & NpcCheck_SenderRuns))) && Strike(s_Theirs.id)) {
+                if (s_TheirsDead) {
+                    m_World.KillNpc(s_Theirs.id);
+                    Fixed(s_Theirs.id, "is dead in the partner's game and was alive here: killed here too");
+                }
+                else {
+                    if (m_Puppeted.erase(s_Theirs.id)) {
+                        m_World.ClearNpcPose(s_Theirs.id);
+                        m_World.SetNpcPuppet(s_Theirs.id, false);
+                        m_Puppets.erase(s_Theirs.id);
+                    }
+
+                    m_KnownDown.insert(s_Theirs.id);
+                    m_World.KnockOutNpc(s_Theirs.id);
+                    Fixed(s_Theirs.id, "is knocked out in the partner's game (which runs it) and was up here: knocked out here too");
+                }
+            }
+
             continue;
+        }
+
+        // Both down: dead there, only knocked out here.
+        if (s_TheirsDead && KnockedOut(s_Mine) && Strike(s_Theirs.id)) {
+            m_World.KillNpc(s_Theirs.id);
+            Fixed(s_Theirs.id, "is dead in the partner's game and was knocked out here: dead here too");
         }
 
         ++r.compared;
@@ -2058,6 +2104,15 @@ void Session::FinishNpcCheck(double p_Now) {
             ++r.fewMetres;
         else
             ++r.outOfPlace;
+
+        // A body far off: where it lies in the game whose copy counts (the world says which).
+        if (!s_TheirsUp && s_D > 5.f && Strike(s_Theirs.id)) {
+            Transform s_There = s_Mine.xf;
+            s_There.pos = s_Theirs.pos;
+
+            if (m_World.CorrectBody(s_Theirs.id, s_There))
+                Fixed(s_Theirs.id, "is a body far from where it lies in the partner's game (whose copy counts): moved there");
+        }
 
         // Why: who runs it, and what the other game does with it.
         std::string s_Why;
@@ -2086,12 +2141,14 @@ void Session::FinishNpcCheck(double p_Now) {
         r.worst += s_Line;
     }
 
+    m_CheckStrikes = std::move(s_Strikes);
+    m_CheckFixesTotal += r.fixed;
     m_LastCheck = r;
-    const LogLevel s_Level = r.outOfPlace > 0 ? LogLevel::Info : LogLevel::Debug;
+    const LogLevel s_Level = r.outOfPlace > 0 || r.fixed > 0 ? LogLevel::Info : LogLevel::Debug;
     Log(s_Level, "check",
         "sync check: %zu NPCs in both games: %zu in the same place, %zu 1-5 m apart, %zu over 5 m; %zu only in the partner's game, "
-        "%zu only in ours, %zu alive in one and down in the other%s%s%s",
-        r.compared, r.same, r.fewMetres, r.outOfPlace, r.onlyTheirs, r.onlyOurs, r.lifeDiffers, r.complete ? "" : " (part of the check was lost)",
+        "%zu only in ours, %zu alive in one and down in the other, %zu fixed%s%s%s",
+        r.compared, r.same, r.fewMetres, r.outOfPlace, r.onlyTheirs, r.onlyOurs, r.lifeDiffers, r.fixed, r.complete ? "" : " (part of the check was lost)",
         r.worst.empty() ? "" : ". Worst: ", r.worst.c_str());
 
     // The whole list, for chasing one NPC (trace only: a few hundred lines).

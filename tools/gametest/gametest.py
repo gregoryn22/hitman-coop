@@ -1067,6 +1067,79 @@ def scenario_installers(r, ctx):
         r.check(f"installers: Linux, game {version}: uninstall leaves only the game", out.returncode == 0 and left == ["HITMAN3.exe"], left[:5])
 
 
+def scenario_restartheld(g, r, ctx):
+    """Restart Mission with an item in the stand-in's hand, swapped a moment before (the game crashed
+    tearing Sapienza down like that, 2026-12-04, 3.300): three restarts, the bot holding 47's pistol."""
+    scenario_bodies_setup(g, r, ctx)
+    p = ctx["partner"]
+    p.send("front")
+    pistol = "73875794-5A86-410E-84A4-1B5B2F7E5A54"  # ICA19, 47's own (in every mission)
+    for i in range(3):
+        p.send("hold")  # empty-handed first: held already (from the last round), nothing changes
+        time.sleep(1.5)
+        s0 = len(g.log())
+        p.send("hold " + pistol)
+        held = g.wait_log(r"in the stand-in's hand", 15, s0)
+        r.check(f"restart {i + 1}: the stand-in holds the pistol", held is not None, held)
+        time.sleep(1)
+        # The swap: taken and given again, then the restart right after.
+        p.send("hold")
+        time.sleep(0.3)
+        p.send("hold " + pistol)
+        time.sleep(0.3)
+        g.command("restart")
+        s = g.wait("the mission back after the restart", lambda s: s.get("inScene") and s.get("synced"), 150)
+        r.check(f"restart {i + 1}: back in the mission and in sync, no crash", bool(s.get("synced")) and g.running() and not os.path.exists(g.cmd + ".crash"),
+                s.get("state"))
+        gave = [l for l in g.log()[s0:] if "taken from the stand-in" in l or "restarted as the pause menu does" in l]
+        r.note(f"restart {i + 1}: " + " / ".join(l.split("| ", 1)[-1][:70] for l in gave[-2:]))
+        if not g.running():
+            return
+        time.sleep(5)
+    g.shot("after-restarts")
+
+
+def press_scan(scan, hold=0.15):
+    """One key on the keyboard (its scan code), as the player presses it (the game must be in front)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("ki", KEYBDINPUT), ("pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    for down in (True, False):
+        i = INPUT(type=1)
+        i.ki = KEYBDINPUT(0, scan, 0x0008 | (0 if down else 0x0002), 0, 0)
+        ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+        if down:
+            time.sleep(hold)
+
+
+def scenario_nosave(g, r, ctx):
+    """Quicksave while together: refused (general.no_saves_together), with a toast; the game goes on."""
+    scenario_bodies_setup(g, r, ctx)
+    s0 = len(g.log())
+    for scan, name in [(0x3F, "F5"), (0x40, "F6")]:
+        press_scan(scan)
+        time.sleep(2.0)
+        if g.wait_log(r"quicksave refused", 1, s0):
+            r.note(f"quicksave is {name} here")
+            break
+    refused = g.wait_log(r"quicksave refused", 3, s0)
+    g.shot("nosave-toast")
+    r.check("a quicksave while together is refused", refused is not None, refused or "(no quicksave seen: F5 and F6 tried)")
+    time.sleep(3)
+    r.check("no crash after the refused save", g.running() and not os.path.exists(g.cmd + ".crash"))
+    r.check("still in sync", bool(g.status().get("synced")), g.status().get("state"))
+
+
 def scenario_shots(g, r, ctx):
     """The partner's gunshots (ShotEcho): 47 fires his weapon (through the game's FireProjectiles,
     so through the mod's detour): the pins the game signals on the weapon are recorded and logged;
@@ -1099,6 +1172,8 @@ def scenario_shots(g, r, ctx):
         return
 
     # The bot holds the same weapon, and fires that shot: our stand-in plays it.
+    p.send("hold")  # empty-handed first: held already (an earlier scenario), nothing changes
+    time.sleep(1.5)
     s1 = len(g.log())
     p.send("hold " + weapon.group(1))
     held = g.wait_log(r"in the stand-in's hand", 15, s1)
@@ -1122,7 +1197,7 @@ def scenario_shots(g, r, ctx):
     r.check("no crash through the shots", g.running() and not os.path.exists(g.cmd + ".crash"))
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots}
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 

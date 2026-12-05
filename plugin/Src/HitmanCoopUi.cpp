@@ -1906,6 +1906,9 @@ void HitmanCoop::DrawSettingsTab() {
         s_Changed |= ImGui::Checkbox("Reconnect by myself when the connection drops", &m_AutoReconnect);
         s_Changed |= ImGui::Checkbox("Sounds for my partner's messages, marks and warnings", &m_Sounds);
         s_Changed |= ImGui::Checkbox("Hear and see my partner's gunshots", &m_PartnerShots);
+#if COOP_SDK_VERSION >= 40201
+        s_Changed |= ImGui::Checkbox("No quicksaves while together (loading one would put our games out of step)", &m_NoSaves);
+#endif
     }
 
     if (ImGui::CollapsingHeader(ICON_MD_DASHBOARD " HUD and overlay")) {
@@ -2243,8 +2246,8 @@ std::string HitmanCoop::Diagnostics(const coop::SessionStatus& p_Status) {
 
     if (p_Status.npcCheck.at > 0.0) {
         const auto& c = p_Status.npcCheck;
-        std::snprintf(s_Line, sizeof(s_Line), "Sync check: %zu NPCs in both games, %zu same place, %zu 1-5 m, %zu over 5 m, %zu only theirs, %zu only ours, %zu alive/down differ\n",
-            c.compared, c.same, c.fewMetres, c.outOfPlace, c.onlyTheirs, c.onlyOurs, c.lifeDiffers);
+        std::snprintf(s_Line, sizeof(s_Line), "Sync check: %zu NPCs in both games, %zu same place, %zu 1-5 m, %zu over 5 m, %zu only theirs, %zu only ours, %zu alive/down differ, %zu fixed\n",
+            c.compared, c.same, c.fewMetres, c.outOfPlace, c.onlyTheirs, c.onlyOurs, c.lifeDiffers, c.fixed);
         s_Out << s_Line;
 
         if (!c.worst.empty())

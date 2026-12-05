@@ -65,6 +65,10 @@ private:
         uint32_t emptySlots = 0;
         uint32_t pausedFrames = 0; // frames the game sat paused (no AI runs then, so none is skipped)
     } m_Perf;
+    // Ten-second windows running with puppets whose AI wasn't skipped (game not paused): on the
+    // second, the player is told on screen (once a mission), not only in the log.
+    int m_AiSkipMissed = 0;
+    bool m_AiSkipToldThisMission = false;
     // The bug report (CO-OP > About): logs, crash reports, settings and diagnostics in one zip.
     void SaveBugReport(const std::string& p_Diagnostics);
     std::string BugReportResult() const;
@@ -96,6 +100,10 @@ private:
     DECLARE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext*, bool p_FullyUnloadScene);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalOutputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
+#if COOP_SDK_VERSION >= 40201 // the quicksave hook is new in SDK 4.2 (the 3.280 and 3.240 builds go without)
+    DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveGameMetaData& p_MetaData, TFnSaveStatusCallback* p_Callback,
+        TArrayRef<uint32_t> p_ResourceIndices);
+#endif
     // Our mission restarted (or a save of it loaded): the partner's restarts too.
     void OnMissionRestarted(const std::string& p_Scene);
     std::string m_ClearedMission; // the mission a full clear left, until the next scene
@@ -413,6 +421,10 @@ private:
     char m_QuickBuffers[8][64] {};
     bool m_Sounds = true;
     bool m_PartnerShots = true; // hear and see the partner's gunshots (ShotEcho)
+    // No quicksaves while together: loading one later puts the two games out of step (the
+    // partner's mission can only restart from the top).
+    bool m_NoSaves = true;
+    uint32_t m_SavesBlocked = 0;
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
     int m_HudCorner = 0;      // 0 top right, 1 top left, 2 bottom right, 3 bottom left
@@ -425,6 +437,7 @@ private:
     std::atomic<bool> m_PauseTogetherSetting { true };
     std::atomic<bool> m_SoundsSetting { true };
     std::atomic<bool> m_PartnerShotsSetting { true };
+    std::atomic<bool> m_NoSavesSetting { true };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };
