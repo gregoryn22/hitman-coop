@@ -100,6 +100,8 @@ private:
     DECLARE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext*, bool p_FullyUnloadScene);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalOutputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
+    DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveGameMetaData& p_MetaData, TFnSaveStatusCallback* p_Callback,
+        TArrayRef<uint32_t> p_ResourceIndices);
     // Our mission restarted (or a save of it loaded): the partner's restarts too.
     void OnMissionRestarted(const std::string& p_Scene);
     std::string m_ClearedMission; // the mission a full clear left, until the next scene
@@ -417,6 +419,10 @@ private:
     char m_QuickBuffers[8][64] {};
     bool m_Sounds = true;
     bool m_PartnerShots = true; // hear and see the partner's gunshots (ShotEcho)
+    // No quicksaves while together: loading one later puts the two games out of step (the
+    // partner's mission can only restart from the top).
+    bool m_NoSaves = true;
+    uint32_t m_SavesBlocked = 0;
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
     int m_HudCorner = 0;      // 0 top right, 1 top left, 2 bottom right, 3 bottom left
@@ -429,6 +435,7 @@ private:
     std::atomic<bool> m_PauseTogetherSetting { true };
     std::atomic<bool> m_SoundsSetting { true };
     std::atomic<bool> m_PartnerShotsSetting { true };
+    std::atomic<bool> m_NoSavesSetting { true };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };

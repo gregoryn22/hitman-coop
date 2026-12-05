@@ -125,6 +125,19 @@ void SdkWorld::OnSceneCleared() {
         m_PartnerUnseen.SetProperty("m_rActor", TEntityRef<ZActor>());
     }
 
+    // The stand-in's items (copies the mod asked the world inventory for) are given back before
+    // the game takes the scene apart, while the stand-in is still whole: left in its hands, the
+    // game crashed tearing the scene down (+0x5db40d, an index of -1, Restart Mission on Sapienza,
+    // 3.300.0, seconds after the stand-in's item had changed). A torn-down stand-in is left alone.
+    if (m_PartnerActor && m_PartnerActor->m_pAnimatedActor && m_PartnerActor->m_pInventoryHandler && Globals::WorldInventory) {
+        const bool s_Had = m_HandSlot.item || m_BackSlot.item;
+        DropStandInItem(m_HandSlot);
+        DropStandInItem(m_BackSlot);
+
+        if (s_Had)
+            BlackBox::Note("standin", "items given back before the scene is cleared");
+    }
+
     // The same switch on bodies the partner put away (0.13.0 on): left pointing at its body, a
     // restart rebuilt it and it read the torn-down actor. Players' games went down when the partner
     // restarted, and on leaving the mission.

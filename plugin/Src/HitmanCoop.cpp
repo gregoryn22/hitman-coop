@@ -335,6 +335,7 @@ void HitmanCoop::Init() {
     // Only for the partner's gunshots (ShotEcho): every pin signalled to the parts of a weapon our
     // 47 is firing, while it fires.
     Hooks::SignalInputPin->AddDetour(this, &HitmanCoop::OnSignalInputPin);
+    Hooks::ZSaveSlotManager_QuickSave->AddDetour(this, &HitmanCoop::OnQuickSave);
     m_World.m_EventHook = [this](const std::string& p_Name, const std::string& p_Json) { return OnTeamEvent(p_Name, p_Json); };
 
     if (m_Test.Enabled()) {
@@ -647,6 +648,7 @@ void HitmanCoop::LoadSettings() {
     m_ShowRadar = GetSettingBool("general", "show_radar", true);
     m_Sounds = GetSettingBool("general", "sounds", true);
     m_PartnerShots = GetSettingBool("general", "partner_gunshots", true);
+    m_NoSaves = GetSettingBool("general", "no_saves_together", true);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -752,6 +754,7 @@ void HitmanCoop::ApplySettings() {
     m_LocalBubbleSetting = m_LocalBubble;
     m_SoundsSetting = m_Sounds;
     m_PartnerShotsSetting = m_PartnerShots;
+    m_NoSavesSetting = m_NoSaves;
     m_HotkeysSetting = m_Hotkeys;
     m_WaitForPartnerSetting = m_WaitForPartner;
     m_StreamerSetting = m_Streamer;
@@ -813,6 +816,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingBool("general", "show_radar", m_ShowRadar);
     SetSettingBool("general", "sounds", m_Sounds);
     SetSettingBool("general", "partner_gunshots", m_PartnerShots);
+    SetSettingBool("general", "no_saves_together", m_NoSaves);
     SetSettingBool("general", "hotkeys", m_Hotkeys);
     SetSettingBool("general", "start_together", m_WaitForPartner);
     SetSettingInt("general", "hud_corner", m_HudCorner);
@@ -2555,6 +2559,27 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, ui
     }
 
     return HookResult<bool>(HookAction::Continue());
+}
+
+// Quicksave, while together in a mission: refused (unless the player allows saves). A save loaded
+// later reloads only our game: the partner's is restarted from the top for it (see OnLoadScene),
+// and the two then disagree about everything done since the start.
+DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnQuickSave, ZSaveSlotManager* th, SSaveGameMetaData& p_MetaData, TFnSaveStatusCallback* p_Callback,
+    TArrayRef<uint32_t> p_ResourceIndices) {
+    bool s_Together = false;
+    {
+        std::lock_guard s_Lock(m_SessionMutex);
+        s_Together = m_Session && m_FrameStatus.synced;
+    }
+
+    if (!m_NoSavesSetting || !s_Together)
+        return HookResult<bool>(HookAction::Continue());
+
+    ++m_SavesBlocked;
+    CoopLog::Fmt(coop::LogLevel::Info, "save", "quicksave refused: together in a mission (%u so far)", m_SavesBlocked);
+    m_Test.Trace("save: quicksave refused (together)");
+    m_World.NotifyAs(SdkWorld::ToastKind::Warning, "No saving while together: a save loaded later would only reload your game. (CO-OP > Settings to allow it.)");
+    return HookResult<bool>(HookAction::Return(), false);
 }
 
 DEFINE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {

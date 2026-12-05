@@ -1906,6 +1906,7 @@ void HitmanCoop::DrawSettingsTab() {
         s_Changed |= ImGui::Checkbox("Reconnect by myself when the connection drops", &m_AutoReconnect);
         s_Changed |= ImGui::Checkbox("Sounds for my partner's messages, marks and warnings", &m_Sounds);
         s_Changed |= ImGui::Checkbox("Hear and see my partner's gunshots", &m_PartnerShots);
+        s_Changed |= ImGui::Checkbox("No quicksaves while together (loading one would put our games out of step)", &m_NoSaves);
     }
 
     if (ImGui::CollapsingHeader(ICON_MD_DASHBOARD " HUD and overlay")) {
