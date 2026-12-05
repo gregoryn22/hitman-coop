@@ -154,6 +154,20 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
                                  : " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)",
             s_PinText);
 
+    // Puppets running their own AI against the partner's positions: NPCs stutter, turn about and
+    // walk off. Said on screen, as it is worth a bug report (the game build may have moved).
+    if (!m_World.IsInScene())
+        m_AiSkipToldThisMission = false;
+
+    m_AiSkipMissed = s_Puppets > 0 && s_SkippedNow == 0 && w.pausedFrames == 0 ? m_AiSkipMissed + 1 : 0;
+
+    if (m_AiSkipMissed >= 2 && !m_AiSkipToldThisMission) {
+        m_AiSkipToldThisMission = true;
+        CoopLog::Fmt(coop::LogLevel::Warn, "perf", "puppets' AI not skipped for %d s: told the player", m_AiSkipMissed * 10);
+        m_World.NotifyAs(SdkWorld::ToastKind::Warning,
+            "Co-op: the partner's NPCs aren't fully under their control here (their AI still runs), so they may stutter. Please send a bug report (CO-OP > About).");
+    }
+
     const uint32_t s_Empty = CrashGuards::EmptySlots();
 
     if (s_Empty != w.emptySlots)

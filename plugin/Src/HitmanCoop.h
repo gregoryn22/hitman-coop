@@ -65,6 +65,10 @@ private:
         uint32_t emptySlots = 0;
         uint32_t pausedFrames = 0; // frames the game sat paused (no AI runs then, so none is skipped)
     } m_Perf;
+    // Ten-second windows running with puppets whose AI wasn't skipped (game not paused): on the
+    // second, the player is told on screen (once a mission), not only in the log.
+    int m_AiSkipMissed = 0;
+    bool m_AiSkipToldThisMission = false;
     // The bug report (CO-OP > About): logs, crash reports, settings and diagnostics in one zip.
     void SaveBugReport(const std::string& p_Diagnostics);
     std::string BugReportResult() const;
