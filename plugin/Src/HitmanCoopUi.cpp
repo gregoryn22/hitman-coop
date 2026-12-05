@@ -1905,6 +1905,7 @@ void HitmanCoop::DrawSettingsTab() {
         s_Changed |= ImGui::Checkbox("Start together (hold my mission until my partner has loaded in, up to 90 s)", &m_WaitForPartner);
         s_Changed |= ImGui::Checkbox("Reconnect by myself when the connection drops", &m_AutoReconnect);
         s_Changed |= ImGui::Checkbox("Sounds for my partner's messages, marks and warnings", &m_Sounds);
+        s_Changed |= ImGui::Checkbox("Hear and see my partner's gunshots", &m_PartnerShots);
     }
 
     if (ImGui::CollapsingHeader(ICON_MD_DASHBOARD " HUD and overlay")) {

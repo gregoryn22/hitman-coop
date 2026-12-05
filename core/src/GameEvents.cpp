@@ -1,6 +1,8 @@
 #include "coop/GameEvents.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
@@ -338,6 +340,95 @@ std::string SilentAssassinBroken(const MsgPlayerState& p_A, const MsgPlayerState
         return "caught on camera (destroy the footage)";
 
     return {};
+}
+
+// ---- Shots ----------------------------------------------------------------------------------
+
+static bool Hex32(const std::string& p_Text, uint32_t& p_Out) {
+    if (p_Text.empty() || p_Text.size() > 8)
+        return false;
+
+    uint32_t s_Value = 0;
+
+    for (const char c : p_Text) {
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+
+        if (d < 0)
+            return false;
+
+        s_Value = s_Value << 4 | static_cast<uint32_t>(d);
+    }
+
+    p_Out = s_Value;
+    return true;
+}
+
+std::string EncodeShot(const std::string& p_Weapon, const std::vector<ShotSignal>& p_Signals) {
+    std::string s_Out = p_Weapon + "|";
+    char s_Field[48];
+
+    for (size_t i = 0; i < p_Signals.size() && i < kMaxShotSignals; ++i) {
+        const ShotSignal& s = p_Signals[i];
+
+        if (s.kind != 0)
+            std::snprintf(s_Field, sizeof(s_Field), "%s%c:%u:%x:%d:%x", i ? "," : "", s.output ? 'o' : 'i', s.part, s.pin, s.kind, s.bits);
+        else
+            std::snprintf(s_Field, sizeof(s_Field), "%s%c:%u:%x", i ? "," : "", s.output ? 'o' : 'i', s.part, s.pin);
+
+        s_Out += s_Field;
+    }
+
+    return s_Out;
+}
+
+bool DecodeShot(const std::string& p_Text, std::string& p_Weapon, std::vector<ShotSignal>& p_Signals) {
+    const size_t s_Bar = p_Text.find('|');
+
+    if (s_Bar == std::string::npos || s_Bar > 64)
+        return false;
+
+    p_Weapon = p_Text.substr(0, s_Bar);
+    p_Signals.clear();
+    size_t s_At = s_Bar + 1;
+
+    while (s_At < p_Text.size()) {
+        size_t s_End = p_Text.find(',', s_At);
+
+        if (s_End == std::string::npos)
+            s_End = p_Text.size();
+
+        // o|i : part : pin [: kind : bits]
+        std::vector<std::string> s_Fields;
+        size_t s_From = s_At;
+
+        while (s_From <= s_End && s_Fields.size() < 6) {
+            const size_t s_Colon = std::min(p_Text.find(':', s_From), s_End);
+            s_Fields.push_back(p_Text.substr(s_From, s_Colon - s_From));
+            s_From = s_Colon + 1;
+        }
+
+        ShotSignal s;
+        uint32_t s_Part = 0, s_Kind = 0;
+
+        if ((s_Fields.size() != 3 && s_Fields.size() != 5) || (s_Fields[0] != "o" && s_Fields[0] != "i") || !Hex32(s_Fields[1], s_Part) ||
+            s_Part >= kShotParts || s_Fields[1].size() != 1 || !Hex32(s_Fields[2], s.pin))
+            return false;
+
+        if (s_Fields.size() == 5 && (!Hex32(s_Fields[3], s_Kind) || s_Kind < 1 || s_Kind > 4 || s_Fields[3].size() != 1 || !Hex32(s_Fields[4], s.bits)))
+            return false;
+
+        s.output = s_Fields[0] == "o";
+        s.part = static_cast<uint8_t>(s_Part);
+        s.kind = static_cast<int>(s_Kind);
+
+        if (p_Signals.size() >= kMaxShotSignals)
+            return false;
+
+        p_Signals.push_back(s);
+        s_At = s_End + 1;
+    }
+
+    return true;
 }
 
 } // namespace coop::GameEvents

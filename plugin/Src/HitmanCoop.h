@@ -95,6 +95,7 @@ private:
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnLoadScene, ZEntitySceneContext*, SSceneInitParameters&);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, void, OnClearScene, ZEntitySceneContext*, bool p_FullyUnloadScene);
     DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalOutputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
+    DECLARE_PLUGIN_DETOUR(HitmanCoop, bool, OnSignalInputPin, ZEntityRef p_Entity, uint32_t p_PinId, const ZObjectRef& p_Data);
     // Our mission restarted (or a save of it loaded): the partner's restarts too.
     void OnMissionRestarted(const std::string& p_Scene);
     std::string m_ClearedMission; // the mission a full clear left, until the next scene
@@ -411,6 +412,7 @@ private:
     float m_Colour[3] = { 0.43f, 0.78f, 1.f };
     char m_QuickBuffers[8][64] {};
     bool m_Sounds = true;
+    bool m_PartnerShots = true; // hear and see the partner's gunshots (ShotEcho)
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
     int m_HudCorner = 0;      // 0 top right, 1 top left, 2 bottom right, 3 bottom left
@@ -422,6 +424,7 @@ private:
     // Settings shared with the game thread.
     std::atomic<bool> m_PauseTogetherSetting { true };
     std::atomic<bool> m_SoundsSetting { true };
+    std::atomic<bool> m_PartnerShotsSetting { true };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };

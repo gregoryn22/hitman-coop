@@ -1047,8 +1047,13 @@ void Session::HandleMessage(const Message& p_Msg, double p_Now) {
         case MsgType::MissionEvent: {
             MsgMissionEvent s_Event;
 
-            // A big explosion is a burst of kills: 60 at once, then 15 a second.
-            if (Decode(p_Msg.payload, s_Event) && Admit(m_EventGate, p_Now, 15.0, 60.0))
+            // A big explosion is a burst of kills: 60 at once, then 15 a second. Gunshots have a
+            // gate of their own (an automatic weapon fires 10 or more a second): a long burst
+            // drops shots, never kills.
+            if (!Decode(p_Msg.payload, s_Event))
+                break;
+
+            if (s_Event.name == "Coop_Shot" ? Admit(m_ShotGate, p_Now, 20.0, 30.0) : Admit(m_EventGate, p_Now, 15.0, 60.0))
                 m_World.OnPeerMissionEvent(s_Event.name, s_Event.json);
 
             break;
