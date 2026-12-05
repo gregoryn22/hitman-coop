@@ -117,6 +117,12 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
 
     w.modSum += p_ModMs;
     w.modMax = std::max(w.modMax, p_ModMs);
+
+    // Paused (our menu, or held for the partner or for the start): the game runs no AI at all,
+    // so a window with a pause in it can show no skips without anything being wrong.
+    if (GamePause::MenuOpen() || GamePause::Holding())
+        ++w.pausedFrames;
+
     const double s_Span = p_Now - w.since;
 
     if (s_Span < 10.0)
@@ -142,7 +148,9 @@ void HitmanCoop::LogPerf(double p_Now, double p_FrameGap, double p_ModMs) {
             "%zu puppets, their AI skipped %u times%s%s",
             w.frames / s_Span, w.frameSum / w.frames * 1000.0, w.frameMax * 1000.0, w.modSum / w.frames, w.modMax,
             m_SlowMode ? ", slow-PC mode" : "", m_World.IsInScene() ? "yes" : "no", s_Puppets, s_SkippedNow,
-            s_Puppets > 0 && s_SkippedNow == 0 ? " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)" : "",
+            s_Puppets == 0 || s_SkippedNow > 0 ? ""
+            : w.pausedFrames > 0 ? " (the game was paused, so no AI ran)"
+                                 : " (PUPPETS' AI ISN'T BEING SKIPPED: they run their own AI against the partner's positions)",
             s_PinText);
 
     const uint32_t s_Empty = CrashGuards::EmptySlots();
