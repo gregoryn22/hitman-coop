@@ -196,6 +196,13 @@ public:
     bool SetLocalHealth(float p_Fraction);
     // The game's own invincibility (the cheat's): damage leaves him standing. Returns what it was.
     bool SetLocalInvincible(bool p_On);
+
+    // Spectating the partner (while down): the screen shows the engine's free camera, kept behind
+    // the stand-in's shoulder; p_Orbit turns it around them (radians, added up). False if it can't.
+    bool StartSpectate();
+    void StopSpectate();
+    void UpdateSpectate(float p_Dt, float p_Orbit);
+    bool Spectating() const { return m_Spectating; }
     // Off: the partner's pause menu doesn't pause our game (they are told it is open).
     void SetPauseTogether(bool p_On);
     // Whether our game should be held for the partner now (their pause, and our settings).
@@ -505,6 +512,13 @@ public:
     mutable double m_HeldCheckAt = 0.0;
     mutable std::string m_HeldItem;
     mutable std::string m_BackItem; // on our 47's back (see LocalHeldItem)
+
+    // Spectating (see StartSpectate): what the screen showed before, to give it back.
+    ZEntityRef m_SpectateSource;
+    bool m_Spectating = false;
+    bool m_SpectatePlaced = false;
+    coop::Vec3 m_SpectateEye {};
+    float m_SpectateOrbit = 0.f;
     std::string m_BackItemSent;
     double m_BackItemSentAt = -100.0;
     uint64_t m_ItemTestId = 0;

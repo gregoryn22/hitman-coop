@@ -1917,7 +1917,8 @@ void HitmanCoop::DrawSettingsTab() {
 #if !COOP_LEGACY_SDK
         s_Changed |= ImGui::Checkbox("Downed, not dead, while my partner is up (they revive me)", &m_DownedRevive);
         HelpMarker("A hit that leaves you nearly dead puts you down instead: your partner has 60 s to come and press the revive key "
-                   "beside you, or you get up next to them. Only when you're both down does a death end the mission. Both players "
+                   "beside you, or you get up next to them. While down, the view follows your partner (the spectate key, F4, switches "
+                   "back to your own 47). Only when you're both down does a death end the mission. Both players "
                    "need it on (it is off unless you turn it on). A hit that kills outright from high health still kills.");
 #endif
 #if COOP_SDK_VERSION >= 40201

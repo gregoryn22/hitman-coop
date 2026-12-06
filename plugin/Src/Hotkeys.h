@@ -30,6 +30,7 @@ namespace Hotkeys {
         WhereAreYou,
         ComeHere,
         Revive,
+        Spectate,
         ReadyCheck,
         Countdown,
         SignalOk,

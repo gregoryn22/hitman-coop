@@ -977,6 +977,8 @@ void HitmanCoop::UpdateHotkeys(double p_Now) {
             PushCommand({ Command::Kind::ComeHere });
         else if (s_Action == Action::Revive)
             PushCommand({ Command::Kind::Revive });
+        else if (s_Action == Action::Spectate)
+            PushCommand({ Command::Kind::Spectate });
         else if (s_Action == Action::ReadyCheck)
             PushCommand({ Command::Kind::ReadyCheck });
         else if (s_Action == Action::Countdown)
@@ -1352,6 +1354,9 @@ void HitmanCoop::UpdateDowned(double p_Now) {
         case Act::GoDown: {
             m_InvincibleBefore = m_World.SetLocalInvincible(true);
             m_DownToldAt = p_Now;
+            m_DownAt = p_Now;
+            m_SpectateWanted = true;
+            m_SpectateTold = false;
             m_World.NotifyAs(SdkWorld::ToastKind::Warning, "You're down! " + s_Partner + " has " +
                 std::to_string(static_cast<int>(m_Down.Config().bleedOut)) + " s to revive you, or you get up beside them.");
             m_Session->SendMissionEvent("Coop_Down", "");
@@ -1380,6 +1385,53 @@ void HitmanCoop::UpdateDowned(double p_Now) {
 
     // The menus keep working while down.
     m_DownBlocksInput = m_Down.IsDown() && !GamePause::MenuOpen();
+
+    const float s_Dt = static_cast<float>(std::clamp(p_Now - m_LastDownedUpdate, 0.0, 0.25));
+    m_LastDownedUpdate = p_Now;
+    UpdateSpectate(p_Now, s_Dt);
+}
+
+// While down: after a moment the screen follows the partner (behind their shoulder), the mouse
+// or the right stick turning it around them. Back to our own 47 on the spectate key, in a game
+// menu, and once up.
+void HitmanCoop::UpdateSpectate(double p_Now, float p_Dt) {
+    const bool s_Want = m_Down.IsDown() && m_SpectateWanted && p_Now - m_DownAt >= 2.0 && !GamePause::MenuOpen();
+
+    if (!s_Want) {
+        m_World.StopSpectate();
+        return;
+    }
+
+    if (!m_World.Spectating()) {
+        if (!m_World.StartSpectate())
+            return;
+
+        if (!m_SpectateTold) {
+            m_SpectateTold = true;
+            const std::string s_Key = Hotkeys::Name(Hotkeys::Get(Hotkeys::Action::Spectate));
+            m_World.NotifyAs(SdkWorld::ToastKind::Info, "Watching " + (m_FrameStatus.peerName.empty() ? std::string("your partner") : m_FrameStatus.peerName) +
+                ". " + (s_Key.empty() ? std::string("The spectate key") : s_Key) + " switches to your own 47; the mouse turns the view.");
+        }
+    }
+
+    // The look actions (let through while down): the mouse's this frame, the stick's a rate.
+    static ZInputAction s_Mouse("eIAKBMLookHorizontal");
+    static ZInputAction s_Stick("eIAStickRightHorizontal_Analog");
+    float s_Orbit = 0.f;
+
+    if (Functions::ZInputAction_Analog->Exists()) {
+        const float s_MouseX = Functions::ZInputAction_Analog->Call(&s_Mouse, -1);
+        const float s_StickX = Functions::ZInputAction_Analog->Call(&s_Stick, -1);
+        s_Orbit = -(s_MouseX * 0.002f + s_StickX * 2.5f * p_Dt);
+
+        if (m_Test.Enabled() && (std::abs(s_MouseX) > 0.01f || std::abs(s_StickX) > 0.01f)) {
+            char s_Text[96];
+            std::snprintf(s_Text, sizeof(s_Text), "spectate: look %.3f, stick %.3f", s_MouseX, s_StickX);
+            m_Test.Trace(s_Text);
+        }
+    }
+
+    m_World.UpdateSpectate(p_Dt, s_Orbit);
 }
 
 void HitmanCoop::GetUp(coop::Downed::Act p_Act) {
@@ -1580,6 +1632,17 @@ void HitmanCoop::ProcessCommands(double p_Now) {
 
         if (s_Command.kind == Command::Kind::Revive) {
             StartRevive(p_Now);
+            continue;
+        }
+
+        if (s_Command.kind == Command::Kind::Spectate) {
+            if (!m_Down.IsDown())
+                m_World.Notify("You can watch your partner while you're down.");
+            else {
+                m_SpectateWanted = !m_SpectateWanted;
+                m_DownAt = std::min(m_DownAt, p_Now - 2.0); // at once, not after the usual moment
+            }
+
             continue;
         }
 
@@ -2175,6 +2238,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
         }
         else if (s_Verb == "downedrevive")
             m_DownedReviveSetting = m_DownedRevive = s_Arg != "off"; // (off by default)
+        else if (s_Verb == "spectate")
+            m_Commands.push_back({ Command::Kind::Spectate }); // (m_CommandMutex is held here)
         else if (s_Verb == "revive")
             m_Commands.push_back({ Command::Kind::Revive }); // (m_CommandMutex is held here)
         else if (s_Verb == "bleedout")
@@ -2480,6 +2545,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
            << ",\"bricks\":" << s_Scene.bricks.size()
            << ",\"npcsListed\":" << m_World.LastNpcCount()
            << ",\"partnerSpawned\":" << (m_World.HasPartner() ? "true" : "false")
+           << ",\"down\":" << (m_Down.IsDown() ? "true" : "false")
+           << ",\"spectating\":" << (m_World.Spectating() ? "true" : "false")
            << ",\"partnerSpawnFailed\":" << (m_World.PartnerSpawnFailed() ? "true" : "false");
 
     if (s_HaveLocal)
@@ -3036,7 +3103,7 @@ DEFINE_ZHM_PLUGIN(HitmanCoop);
 // While our 47 is down: what he can still do (look around, Instinct, the menus); every other
 // action reads as not pressed, or zero.
 static bool DownedAllows(const char* p_Action) {
-    for (const char* s_Part : { "Camera", "Look", "Instinct", "Pause", "Menu", "Map", "Notebook", "Cancel", "Accept", "Back", "Start", "Select", "Tab", "Chat" })
+    for (const char* s_Part : { "Camera", "Look", "StickRight", "Instinct", "Pause", "Menu", "Map", "Notebook", "Cancel", "Accept", "Back", "Start", "Select", "Tab", "Chat" })
         if (std::strstr(p_Action, s_Part))
             return true;
 

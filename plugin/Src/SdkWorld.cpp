@@ -43,6 +43,7 @@
 #include <Glacier/ZCameraEntity.h>
 #include <Glacier/ZCollision.h>
 #include <Glacier/ZApplicationEngineWin32.h>
+#include <Glacier/ZRender.h>
 #include <Glacier/ZContentKitManager.h>
 #include <Glacier/ZDelegate.h>
 #include <Glacier/SColorRGB.h>
@@ -105,6 +106,7 @@ bool SdkWorld::IsMissionScene(const std::string& p_Scene) {
 }
 
 void SdkWorld::OnSceneLoading(const coop::SceneDesc& p_Scene) {
+    StopSpectate();
     m_Scene = p_Scene;
     m_SceneLoading = IsMissionScene(p_Scene.scene);
     m_InScene = false;
@@ -113,6 +115,9 @@ void SdkWorld::OnSceneLoading(const coop::SceneDesc& p_Scene) {
 }
 
 void SdkWorld::OnSceneCleared() {
+    // The screen back on the game's own camera before the scene (and that camera) goes.
+    StopSpectate();
+
     // The scene owns every entity in it, including our stand-in. Deleting it here instead left the
     // game holding a freed actor (crash at +0x60a58c on Restart Mission, 3.280.0); see CrashGuards.
     // The "unseen" modifier is switched off (that ends its frame update, which otherwise ran on
@@ -6614,6 +6619,145 @@ bool SdkWorld::SetLocalInvincible(bool p_On) {
     s_Player.m_pInterfaceRef->m_bIsInvincible = p_On;
     return s_Was;
 #endif
+}
+
+bool SdkWorld::StartSpectate() {
+    if (m_Spectating)
+        return true;
+
+    if (!m_InScene || !HasPartner() || !Globals::CameraManager || !Globals::ApplicationEngineWin32 || !*Globals::ApplicationEngineWin32 ||
+        !Functions::ZEngineAppCommon_CreateFreeCameraAndControl->Exists() || !Functions::ZCameraManager_GetActiveRenderDestinationEntity->Exists())
+        return false;
+
+    // The engine's free camera (the one the SDK's FreeCam uses), made the first time.
+    ZEngineAppCommon& s_App = (*Globals::ApplicationEngineWin32)->m_pEngineAppCommon;
+
+    if (!s_App.m_pFreeCamera01) {
+        Functions::ZEngineAppCommon_CreateFreeCameraAndControl->Call(&s_App);
+
+        if (m_Trace)
+            m_Trace("spectate: made the free camera");
+    }
+
+    auto* s_Camera = s_App.m_pFreeCamera01 ? s_App.m_pFreeCamera01.m_entityRef.QueryInterface<ZSpatialEntity>() : nullptr;
+
+    if (!s_Camera)
+        return false;
+
+    TEntityRef<IRenderDestinationEntity> s_Dest;
+    Functions::ZCameraManager_GetActiveRenderDestinationEntity->Call(Globals::CameraManager, &s_Dest);
+
+    if (!s_Dest.m_pInterfaceRef || !s_Dest.m_pInterfaceRef->GetSource())
+        return false;
+
+    m_SpectateSource = *s_Dest.m_pInterfaceRef->GetSource();
+
+    // Its own control (keys and mouse fly it) off: the mod places it.
+    if (s_App.m_pFreeCameraControl01) {
+        const bool s_Off = s_App.m_pFreeCameraControl01.m_entityRef.SetProperty("m_bActive", false);
+
+        if (m_Trace)
+            m_Trace(std::string("spectate: free camera control off: ") + (s_Off ? "yes" : "no such property"));
+    }
+
+    // Starting where the game's camera is, it glides over to the partner.
+    if (const auto s_Current = Functions::GetCurrentCamera->Call())
+        s_Camera->SetObjectToWorldMatrixFromEditor(s_Current->GetObjectToWorldMatrix());
+
+    s_Dest.m_pInterfaceRef->SetSource(&s_App.m_pFreeCamera01.m_entityRef);
+    m_Spectating = true;
+    m_SpectatePlaced = false;
+    m_SpectateOrbit = 0.f;
+
+    if (m_Trace)
+        m_Trace("spectate: on");
+
+    return true;
+}
+
+void SdkWorld::StopSpectate() {
+    if (!m_Spectating)
+        return;
+
+    m_Spectating = false;
+
+    if (Globals::CameraManager && Functions::ZCameraManager_GetActiveRenderDestinationEntity->Exists() && m_SpectateSource) {
+        TEntityRef<IRenderDestinationEntity> s_Dest;
+        Functions::ZCameraManager_GetActiveRenderDestinationEntity->Call(Globals::CameraManager, &s_Dest);
+
+        if (s_Dest.m_pInterfaceRef)
+            s_Dest.m_pInterfaceRef->SetSource(&m_SpectateSource);
+    }
+
+    m_SpectateSource = {};
+
+    if (m_Trace)
+        m_Trace("spectate: off");
+}
+
+void SdkWorld::UpdateSpectate(float p_Dt, float p_Orbit) {
+    if (!m_Spectating)
+        return;
+
+    const auto* s_Stand = HasPartner() ? m_Partner.QueryInterface<ZSpatialEntity>() : nullptr;
+    ZEngineAppCommon& s_App = (*Globals::ApplicationEngineWin32)->m_pEngineAppCommon;
+    auto* s_Camera = s_App.m_pFreeCamera01 ? s_App.m_pFreeCamera01.m_entityRef.QueryInterface<ZSpatialEntity>() : nullptr;
+
+    if (!s_Stand || !s_Camera) {
+        StopSpectate();
+        return;
+    }
+
+    m_SpectateOrbit = std::remainder(m_SpectateOrbit + p_Orbit, 6.2831853f);
+
+    // Behind them (characters face -Y), over the right shoulder, turned by the orbit.
+    const SMatrix s_M = s_Stand->GetObjectToWorldMatrix();
+    float s_Bx = s_M.YAxis.x, s_By = s_M.YAxis.y;
+    const float s_Len = std::sqrt(s_Bx * s_Bx + s_By * s_By);
+
+    if (s_Len < 1e-3f)
+        s_Bx = 1.f, s_By = 0.f;
+    else
+        s_Bx /= s_Len, s_By /= s_Len;
+
+    const float c = std::cos(m_SpectateOrbit), s = std::sin(m_SpectateOrbit);
+    const float s_Ox = s_Bx * c - s_By * s, s_Oy = s_Bx * s + s_By * c;
+    const coop::Vec3 s_Target { s_M.Trans.x, s_M.Trans.y, s_M.Trans.z + 1.45f };
+    // Right of the way the camera looks (-offset): (offset rotated -90 degrees), negated.
+    const coop::Vec3 s_Right { s_Oy, -s_Ox, 0.f };
+    const coop::Vec3 s_Want = s_Target + coop::Vec3 { s_Ox * 2.6f, s_Oy * 2.6f, 0.45f } + s_Right * -0.45f;
+
+    if (!m_SpectatePlaced) {
+        m_SpectateEye = s_Want;
+        m_SpectatePlaced = true;
+    }
+    else
+        m_SpectateEye = coop::Lerp(m_SpectateEye, s_Want, 1.f - std::exp(-std::max(p_Dt, 0.f) * 6.f));
+
+    // A camera looks down its -Z, Y up, X right (as the game's: see DescribeCamera).
+    coop::Vec3 s_Back = m_SpectateEye - (s_Target + s_Right * -0.45f);
+    const float s_BackLen = coop::Length(s_Back);
+
+    if (s_BackLen < 1e-3f)
+        return;
+
+    s_Back = s_Back * (1.f / s_BackLen);
+    const coop::Vec3 s_Up { 0.f, 0.f, 1.f };
+    coop::Vec3 s_X { s_Up.y * s_Back.z - s_Up.z * s_Back.y, s_Up.z * s_Back.x - s_Up.x * s_Back.z, s_Up.x * s_Back.y - s_Up.y * s_Back.x };
+    const float s_XLen = coop::Length(s_X);
+
+    if (s_XLen < 1e-3f)
+        return;
+
+    s_X = s_X * (1.f / s_XLen);
+    const coop::Vec3 s_Y { s_Back.y * s_X.z - s_Back.z * s_X.y, s_Back.z * s_X.x - s_Back.x * s_X.z, s_Back.x * s_X.y - s_Back.y * s_X.x };
+
+    SMatrix s_Out;
+    s_Out.XAxis = float4(s_X.x, s_X.y, s_X.z, 0.f);
+    s_Out.YAxis = float4(s_Y.x, s_Y.y, s_Y.z, 0.f);
+    s_Out.ZAxis = float4(s_Back.x, s_Back.y, s_Back.z, 0.f);
+    s_Out.Trans = float4(m_SpectateEye.x, m_SpectateEye.y, m_SpectateEye.z, 1.f);
+    s_Camera->SetObjectToWorldMatrixFromEditor(s_Out);
 }
 
 void SdkWorld::SetPauseTogether(bool p_On) {
