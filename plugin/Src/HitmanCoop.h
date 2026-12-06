@@ -281,6 +281,12 @@ private:
     bool m_ReviveReceived = false; // the partner's Coop_Revive, applied on the next frame
     double m_ReviveStart = -1.0;   // our revive of the partner under way since, -1 none
     double m_DownToldAt = 0.0;
+    double m_DownAt = 0.0;
+    double m_LastDownedUpdate = 0.0;
+    // While down the camera follows the partner (after a moment); the spectate key switches back.
+    bool m_SpectateWanted = true;
+    bool m_SpectateTold = false;
+    void UpdateSpectate(double p_Now, float p_Dt);
     std::atomic<bool> m_DownBlocksInput { false }; // read by the input hooks
     // The last join, retried when the connection is lost (not when refused or left).
     struct JoinMemory {
@@ -380,7 +386,7 @@ private:
 
     // Requests from the UI (render thread), handled on the game thread.
     struct Command {
-        enum class Kind { Host, Join, Leave, Chat, QuickChat, Regroup, Ping, ComeHere, ReadyCheck, Countdown, Signal, Kick, Reconnect, Revive } kind;
+        enum class Kind { Host, Join, Leave, Chat, QuickChat, Regroup, Ping, ComeHere, ReadyCheck, Countdown, Signal, Kick, Reconnect, Revive, Spectate } kind;
         std::string address;   // join: code or address
         uint16_t port = 0;
         std::string name;

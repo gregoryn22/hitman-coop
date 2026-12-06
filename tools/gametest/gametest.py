@@ -1321,7 +1321,127 @@ def scenario_downed(g, r, ctx):
     r.check("still in sync", bool(g.status().get("synced")), g.status().get("state"))
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave, "downed": scenario_downed}
+def mouse_move(dx, steps=20):
+    """The mouse moved sideways (relative), as the player moves it."""
+    import ctypes
+    from ctypes import wintypes
+
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+    class INPUT(ctypes.Structure):
+        class _U(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("pad", ctypes.c_byte * 32)]
+        _anonymous_ = ("u",)
+        _fields_ = [("type", wintypes.DWORD), ("u", _U)]
+
+    for _ in range(steps):
+        i = INPUT(type=0)
+        i.mi = MOUSEINPUT(int(dx / steps), 0, 0, 0x0001, 0, 0)
+        ctypes.windll.user32.SendInput(1, ctypes.byref(i), ctypes.sizeof(INPUT))
+        time.sleep(0.02)
+
+
+def scenario_spectate(g, r, ctx):
+    """Spectating while down: after a moment the screen follows the bot's stand-in (behind its
+    shoulder) as it walks, the mouse turns the view around it, the spectate key switches to our own
+    47 and back; up again (revived) the game's camera is back; down and spectating through Restart
+    Mission: no crash, our camera back."""
+    scenario_bodies_setup(g, r, ctx)
+    p = ctx["partner"]
+    p.send("beside")
+    g.command("downedrevive on")
+    time.sleep(2)
+
+    def dist(a, b):
+        return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 if a and b else None
+
+    s0 = len(g.log())
+    g.command("health 0.1")
+    r.check("down", g.wait_log(r"downed +\| we are down", 5, s0) is not None)
+    s = g.wait("spectating", lambda s: s.get("spectating"), 8)
+    on = g.wait_log(r"spectate *\| on", 2, s0)
+    r.check("after a moment the screen follows the partner", bool(s.get("spectating")) and on is not None, on)
+    for l in g.log()[s0:]:
+        if "spectate" in l and ("control" in l or "made" in l):
+            r.note(l.split("| ", 1)[-1])
+    time.sleep(1.5)
+    s = g.status()
+    cam = s.get("camera", {}).get("pos")
+    d = dist(cam, s.get("partner"))
+    r.metrics["camera to the partner while spectating (m)"] = d
+    r.check("the camera is by the partner (2-4 m)", d is not None and 1.5 < d < 4.5, (cam, s.get("partner"), s.get("local")))
+    g.shot("spectate-partner")
+
+    # The bot walks around: the view goes with it.
+    p.send("orbit")
+    far = []
+    for _ in range(8):
+        time.sleep(0.5)
+        s = g.status()
+        far.append(dist(s.get("camera", {}).get("pos"), s.get("partner")))
+    g.shot("spectate-following")
+    p.send("beside")
+    far = [x for x in far if x is not None]
+    r.metrics["camera to the walking partner (m), most"] = max(far) if far else None
+    r.check("the view follows the walking partner (stays within 5 m)", bool(far) and max(far) < 5.0, far)
+
+    # The mouse turns the view around them.
+    time.sleep(2)
+    before = g.status().get("camera", {}).get("pos")
+    s1 = len(g.log())
+    mouse_move(600)
+    time.sleep(1.5)
+    after = g.status().get("camera", {}).get("pos")
+    looked = [l.split("| ", 1)[-1] for l in g.log()[s1:] if "spectate +| look" in l or "spectate: look" in l or "| look" in l]
+    r.note("mouse: " + "; ".join(looked[:3]))
+    r.metrics["camera moved by the mouse (m)"] = dist(before, after)
+    r.check("the mouse turns the view", dist(before, after) is not None and dist(before, after) > 0.5, (before, after, looked[:2]))
+    g.shot("spectate-turned")
+
+    # The spectate key: our own 47, and back.
+    s2 = len(g.log())
+    g.command("spectate")
+    s = g.wait("our own view", lambda s: not s.get("spectating"), 5)
+    d = dist(s.get("camera", {}).get("pos"), s.get("local"))
+    r.check("the spectate key gives our own view back", not s.get("spectating") and d is not None and d < 4.5, (d, s.get("spectating")))
+    g.shot("spectate-own")
+    g.command("spectate")
+    s = g.wait("the partner's view again", lambda s: s.get("spectating"), 5)
+    r.check("and the partner's again", bool(s.get("spectating")))
+
+    # Revived: the game's camera back.
+    s3 = len(g.log())
+    p.send("event Coop_Revive")
+    r.check("revived", g.wait_log(r"downed +\| up \(revived\)", 5, s3) is not None)
+    time.sleep(1.5)
+    s = g.status()
+    d = dist(s.get("camera", {}).get("pos"), s.get("local"))
+    r.check("up: the game's own camera is back", not s.get("spectating") and d is not None and d < 4.5, (d, s.get("spectating")))
+    g.shot("spectate-back")
+
+    # Restart Mission while spectating: the camera is given back before the scene goes.
+    s4 = len(g.log())
+    g.command("health 0.1")
+    g.wait("spectating again", lambda s: s.get("spectating"), 8)
+    g.command("restart")
+    s = g.wait("the mission back after the restart", lambda s: s.get("inScene") and s.get("synced"), 150)
+    time.sleep(3)
+    s = g.status()
+    r.check("Restart Mission while spectating: no crash, back in the mission", g.running() and bool(s.get("synced")) and not os.path.exists(g.cmd + ".crash"), s.get("state"))
+    # (The mission's intro plays first, its own camera far off.)
+    try:
+        s = g.wait("our camera after the intro", lambda s: dist(s.get("camera", {}).get("pos"), s.get("local")) < 6, 60)
+    except Failed:
+        s = g.status()
+    d = dist(s.get("camera", {}).get("pos"), s.get("local"))
+    r.check("after the restart: not down, our own camera", not s.get("down") and not s.get("spectating") and d is not None and d < 6, (d, s.get("down"), s.get("spectating")))
+    g.shot("spectate-after-restart")
+    g.command("downedrevive off")  # as it was (off by default), for the scenarios after
+
+
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave, "downed": scenario_downed, "spectate": scenario_spectate}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 
