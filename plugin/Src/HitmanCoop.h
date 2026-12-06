@@ -437,7 +437,7 @@ private:
     // No quicksaves while together: loading one later puts the two games out of step (the
     // partner's mission can only restart from the top).
     bool m_NoSaves = true;
-    bool m_DownedRevive = true; // downed, not dead, while the partner is up (coop/Downed.h)
+    bool m_DownedRevive = false; // downed, not dead, while the partner is up (coop/Downed.h); off unless chosen
     uint32_t m_SavesBlocked = 0;
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
@@ -452,7 +452,7 @@ private:
     std::atomic<bool> m_SoundsSetting { true };
     std::atomic<bool> m_PartnerShotsSetting { true };
     std::atomic<bool> m_NoSavesSetting { true };
-    std::atomic<bool> m_DownedReviveSetting { true };
+    std::atomic<bool> m_DownedReviveSetting { false };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };

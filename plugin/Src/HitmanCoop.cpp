@@ -653,7 +653,7 @@ void HitmanCoop::LoadSettings() {
     m_Sounds = GetSettingBool("general", "sounds", true);
     m_PartnerShots = GetSettingBool("general", "partner_gunshots", true);
     m_NoSaves = GetSettingBool("general", "no_saves_together", true);
-    m_DownedRevive = GetSettingBool("general", "downed_revive", true);
+    m_DownedRevive = GetSettingBool("general", "downed_revive", false);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -2173,6 +2173,8 @@ void HitmanCoop::RunTestChannel(double p_Now) {
             std::snprintf(s_Text, sizeof(s_Text), "health %.2f, down %d", m_World.LocalHealth(), m_Down.IsDown() ? 1 : 0);
             m_Test.Trace(s_Text);
         }
+        else if (s_Verb == "downedrevive")
+            m_DownedReviveSetting = m_DownedRevive = s_Arg != "off"; // (off by default)
         else if (s_Verb == "revive")
             m_Commands.push_back({ Command::Kind::Revive }); // (m_CommandMutex is held here)
         else if (s_Verb == "bleedout")

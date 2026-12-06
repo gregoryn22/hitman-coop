@@ -1209,6 +1209,15 @@ def scenario_downed(g, r, ctx):
     p.send("beside")
     time.sleep(2)
 
+    # Off by default: as it is, low health doesn't put 47 down.
+    s = len(g.log())
+    g.command("health 0.1")
+    off = g.wait_log(r"health -?[\d.]+, down \d", 5, s)
+    r.check("off by default: low health doesn't put 47 down", off is not None and off.endswith("down 0"), off)
+    g.command("health 1.0")
+    g.command("downedrevive on")
+    time.sleep(1)
+
     def health(set_to=None):
         s = len(g.log())
         g.command("health" + ("" if set_to is None else f" {set_to}"))
