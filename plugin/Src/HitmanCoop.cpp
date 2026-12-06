@@ -1344,6 +1344,11 @@ void HitmanCoop::UpdateDowned(double p_Now) {
         s_Act = m_Down.Revive();
     }
 
+    // The reserve under 47's health catches a hit that would have killed him outright, while
+    // there's a partner up to come for him (or he's down already). With the partner down it's
+    // taken out: that hit ends the mission, as without the mod.
+    m_World.UpdateHealthReserve(s_Together && (!s_PartnerDown || m_Down.IsDown()));
+
     if (s_Act == Act::None) {
         // No health to read (an older game): never down.
         const float s_Health = m_World.LocalHealth();
@@ -2234,7 +2239,12 @@ void HitmanCoop::RunTestChannel(double p_Now) {
                 m_World.SetLocalHealth(static_cast<float>(std::atof(s_Arg.c_str())));
             char s_Text[96];
             std::snprintf(s_Text, sizeof(s_Text), "health %.2f, down %d", m_World.LocalHealth(), m_Down.IsDown() ? 1 : 0);
-            m_Test.Trace(s_Text);
+            m_Test.Trace(std::string(s_Text) + " (game: " + m_World.DescribeHealth() + ")");
+        }
+        else if (s_Verb == "rawhealth") {
+            // rawhealth <fraction of the game's most>: as a hit leaves it, the reserve and all.
+            m_World.SetRawHealth(static_cast<float>(std::atof(s_Arg.c_str())));
+            m_Test.Trace("raw health set: " + m_World.DescribeHealth());
         }
         else if (s_Verb == "downedrevive")
             m_DownedReviveSetting = m_DownedRevive = s_Arg != "off"; // (off by default)
@@ -2642,10 +2652,16 @@ void HitmanCoop::WatchRelay(double p_Now) {
 void HitmanCoop::PublishStatus() {
     coop::SessionStatus s_Status = m_FrameStatus;
     SdkWorld::Overlay s_Overlay = m_World.BuildOverlay();
+    s_Overlay.down = m_Down.IsDown();
 
-    // Not over a game menu, nor in a cutscene (the camera far from our 47): names and marks would
-    // float over the scene's own pictures.
-    if (s_Overlay.inMission && (GamePause::MenuOpen() || coop::Distance(s_Overlay.camera, s_Overlay.local) > 10.f)) {
+    // Not over a game menu, nor in a cutscene (the camera far from our 47, or from the partner
+    // we're watching): names and marks would float over the scene's own pictures.
+    coop::Vec3 s_Watched = s_Overlay.local;
+
+    if (m_World.Spectating())
+        m_World.GetPartnerPosition(s_Watched);
+
+    if (s_Overlay.inMission && (GamePause::MenuOpen() || coop::Distance(s_Overlay.camera, s_Watched) > 10.f)) {
         s_Overlay.hidden = true;
         s_Overlay.partnerShown = false;
         s_Overlay.marks.clear();
