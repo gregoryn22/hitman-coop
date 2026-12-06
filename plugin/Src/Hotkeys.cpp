@@ -22,6 +22,7 @@ namespace {
         { "regroup", "Regroup (go to your partner)", "Teamwork", "NUMPAD0" },
         { "where", "Where are you? (both name tags pulse)", "Teamwork", "NUMPAD9" },
         { "comehere", "Ask your partner to come to you", "Teamwork", "" },
+        { "revive", "Revive your partner (stand beside them)", "Teamwork", "F3" },
         { "ready", "Ready check / answer \"ready\"", "Teamwork", "DECIMAL" },
         { "countdown", "3-2-1 countdown on both screens", "Teamwork", "ADD" },
         { "signal_ok", "Signal: OK", "Signals", "DIVIDE" },

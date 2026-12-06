@@ -188,6 +188,14 @@ public:
 
     // Our 47 just behind the partner's stand-in, facing their way. False (and why) if it can't.
     bool RegroupToPartner(std::string& p_Why);
+
+    // Downed (see coop/Downed.h). Our 47's health, a fraction of his most: -1 when there's no 47
+    // (or this build can't read it).
+    float LocalHealth() const;
+    // Health as that fraction of his most; false if it can't.
+    bool SetLocalHealth(float p_Fraction);
+    // The game's own invincibility (the cheat's): damage leaves him standing. Returns what it was.
+    bool SetLocalInvincible(bool p_On);
     // Off: the partner's pause menu doesn't pause our game (they are told it is open).
     void SetPauseTogether(bool p_On);
     // Whether our game should be held for the partner now (their pause, and our settings).

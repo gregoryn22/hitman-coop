@@ -607,7 +607,7 @@ bool MsgPlayerState::Read(ByteReader& r) {
     if (!r.Str(heldItem, 64))
         return false;
 
-    if ((flags & ~(PlayerFlag_Trespassing | PlayerFlag_EvidenceGone | PlayerFlag_Away)) || threat >= Threat_Count || menu > 32 || colour > 0xFFFFFF)
+    if ((flags & ~(PlayerFlag_Trespassing | PlayerFlag_EvidenceGone | PlayerFlag_Away | PlayerFlag_Downed)) || threat >= Threat_Count || menu > 32 || colour > 0xFFFFFF)
         return r.Fail();
 
     return true;

@@ -17,7 +17,7 @@ namespace coop {
 // 16: NPC poses carry only the bones that changed (MsgNpcPose); item and body rest places.
 // 19: 0.15.0 (Steam addresses, NPC ownership ranges, deaths told by the game that killed): 0.14.0 can't
 //     join it (it would share NPCs by other rules), and updates itself.
-constexpr uint32_t kProtocolVersion = 19;
+constexpr uint32_t kProtocolVersion = 20;
 
 constexpr uint16_t kDefaultPort = 47047;
 constexpr size_t kMaxPacketSize = 1200;
@@ -436,6 +436,7 @@ enum PlayerFlags : uint8_t {
     PlayerFlag_Trespassing = 1 << 0,
     PlayerFlag_EvidenceGone = 1 << 1, // camera footage of them destroyed or erased
     PlayerFlag_Away = 1 << 2,         // their game isn't the window in front (they tabbed out)
+    PlayerFlag_Downed = 1 << 3,       // their 47 is down, waiting for a revive (see Downed.h)
 };
 
 // The NPCs' alert level around the player, as the game names it ("Ambient", "AlertedLow", ...).

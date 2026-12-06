@@ -347,6 +347,9 @@ void HitmanCoop::DrawOverlay(const SdkWorld::Overlay& p_Overlay, const coop::Ses
             if (p_Status.peerStateKnown && (p_Status.peerState.flags & coop::PlayerFlag_Away))
                 s_Text += "  (away)";
 
+            if (p_Status.peerStateKnown && (p_Status.peerState.flags & coop::PlayerFlag_Downed))
+                s_Text += "  (DOWN)";
+
             const float s_Pulse = p_Overlay.pulse ? 0.5f + 0.5f * std::sin(static_cast<float>(Now()) * 8.f) : 0.f;
 
             if (s_OnScreen) {
@@ -391,6 +394,9 @@ void HitmanCoop::DrawOverlay(const SdkWorld::Overlay& p_Overlay, const coop::Ses
 
                 if (p_Status.peerStateKnown && (p_Status.peerState.flags & coop::PlayerFlag_Away))
                     s_Info += "  AWAY";
+
+                if (p_Status.peerStateKnown && (p_Status.peerState.flags & coop::PlayerFlag_Downed))
+                    s_Info += "  DOWN: REVIVE";
 
                 ImFont* s_NameFont = Kit::Font(Kit::Weight::Medium);
                 ImFont* s_InfoFont = Kit::Font(Kit::Weight::Light);
@@ -1061,6 +1067,8 @@ void HitmanCoop::DrawHud(const coop::SessionStatus& p_Status, bool p_InMission, 
                 ImGui::TextColored(s_Palette.bad, ICON_MD_WARNING " No word from %s for %.0f s...", p_Status.peerName.c_str(), p_Status.peerSilence);
             else if (p_Status.peerBusy)
                 ImGui::TextColored(c_Gold, ICON_MD_HOURGLASS_EMPTY " %s is %s...", p_Status.peerName.c_str(), coop::LoadStageName(p_Status.peerBusyStage));
+            else if (p_Status.synced && p_Status.peerStateKnown && (s_Theirs.flags & coop::PlayerFlag_Downed))
+                ImGui::TextColored(s_Palette.bad, ICON_MD_WARNING " %s is down: go to them and revive them", p_Status.peerName.c_str());
             else if (p_Status.peerPaused || s_Menu > 0)
                 ImGui::TextColored(c_Gold, ICON_MD_PAUSE " %s is in %s%s", p_Status.peerName.c_str(), s_Menu > 0 ? MenuName(s_Menu) : "the pause menu",
                     p_Status.peerPaused && !m_PauseTogether ? " (yours keeps running)" : "");
@@ -1906,6 +1914,12 @@ void HitmanCoop::DrawSettingsTab() {
         s_Changed |= ImGui::Checkbox("Reconnect by myself when the connection drops", &m_AutoReconnect);
         s_Changed |= ImGui::Checkbox("Sounds for my partner's messages, marks and warnings", &m_Sounds);
         s_Changed |= ImGui::Checkbox("Hear and see my partner's gunshots", &m_PartnerShots);
+#if !COOP_LEGACY_SDK
+        s_Changed |= ImGui::Checkbox("Downed, not dead, while my partner is up (they revive me)", &m_DownedRevive);
+        HelpMarker("A hit that leaves you nearly dead puts you down instead: your partner has 60 s to come and press the revive key "
+                   "beside you, or you get up next to them. Only when you're both down does a death end the mission. Both players "
+                   "need it on (it is off unless you turn it on). A hit that kills outright from high health still kills.");
+#endif
 #if COOP_SDK_VERSION >= 40201
         s_Changed |= ImGui::Checkbox("No quicksaves while together (loading one would put our games out of step)", &m_NoSaves);
 #endif

@@ -183,7 +183,7 @@ TEST(Protocol_RoundTripAll) {
         m.stats.kills = 3;
         m.stats.challenges = 65535;
         m.colour = 0x3080FF;
-        m.flags |= PlayerFlag_Away;
+        m.flags |= PlayerFlag_Away | PlayerFlag_Downed;
         m.heldItem = "73875794-5A86-410E-84A4-1B5B2F7E5A54";
         CHECK(Decode(Encode(m), o) && o == m && o.heldItem == m.heldItem);
         m.heldItem = std::string(65, 'x'); // longer than any repository id

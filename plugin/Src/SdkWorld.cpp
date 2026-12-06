@@ -6554,6 +6554,68 @@ bool SdkWorld::RegroupToPartner(std::string& p_Why) {
     return true;
 }
 
+float SdkWorld::LocalHealth() const {
+#if COOP_LEGACY_SDK
+    return -1.f;
+#else
+    if (!m_InScene)
+        return -1.f;
+
+    auto s_Player = SDK()->GetLocalPlayer();
+
+    if (!s_Player || !s_Player.m_pInterfaceRef || !s_Player.m_pInterfaceRef->m_pHealth)
+        return -1.f;
+
+    const ZHM5Health* s_Health = s_Player.m_pInterfaceRef->m_pHealth;
+    const float s_Max = s_Health->m_fMaxHitPoints.Get();
+
+    if (!(s_Max > 0.f))
+        return -1.f;
+
+    return std::clamp(s_Health->m_fHitPoints.Get() / s_Max, 0.f, 1.f);
+#endif
+}
+
+bool SdkWorld::SetLocalHealth(float p_Fraction) {
+#if COOP_LEGACY_SDK
+    (void) p_Fraction;
+    return false;
+#else
+    if (!m_InScene)
+        return false;
+
+    auto s_Player = SDK()->GetLocalPlayer();
+
+    if (!s_Player || !s_Player.m_pInterfaceRef || !s_Player.m_pInterfaceRef->m_pHealth)
+        return false;
+
+    ZHM5Health* s_Health = s_Player.m_pInterfaceRef->m_pHealth;
+    const float s_Max = s_Health->m_fMaxHitPoints.Get();
+
+    if (!(s_Max > 0.f))
+        return false;
+
+    s_Health->m_fHitPoints.Set(std::clamp(p_Fraction, 0.f, 1.f) * s_Max);
+    return true;
+#endif
+}
+
+bool SdkWorld::SetLocalInvincible(bool p_On) {
+#if COOP_LEGACY_SDK
+    (void) p_On;
+    return false;
+#else
+    auto s_Player = SDK()->GetLocalPlayer();
+
+    if (!s_Player || !s_Player.m_pInterfaceRef)
+        return false;
+
+    const bool s_Was = s_Player.m_pInterfaceRef->m_bIsInvincible;
+    s_Player.m_pInterfaceRef->m_bIsInvincible = p_On;
+    return s_Was;
+#endif
+}
+
 void SdkWorld::SetPauseTogether(bool p_On) {
     if (p_On == m_PauseTogether)
         return;

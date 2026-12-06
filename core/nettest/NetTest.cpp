@@ -663,6 +663,13 @@ int RunBot(const std::string& p_Address, const std::string& p_CommandFile) {
             s_Session.SetLocalPlayerState(s_State);
             Log("Holding '%s'.", s_State.heldItem.c_str());
         }
+        else if (p_Command == "down" || p_Command == "up") {
+            // As if the bot's 47 went down (the host should be told, and can revive it), or got up.
+            MsgPlayerState s_State;
+            s_State.flags = p_Command == "down" ? PlayerFlag_Downed : 0;
+            s_Session.SetLocalPlayerState(s_State);
+            Log(p_Command == "down" ? "Down (the host should be asked to revive us)." : "Up again.");
+        }
         else if (p_Command == "ping") {
             s_Session.SendMissionEvent("Coop_Ping", "");
             Log("Asked where the host is.");
@@ -1005,8 +1012,8 @@ int RunBot(const std::string& p_Address, const std::string& p_CommandFile) {
             if (s_Status.peerStateKnown && !(s_Status.peerState == s_LastHostState)) {
                 s_LastHostState = s_Status.peerState;
                 const auto& s_S = s_LastHostState;
-                Log("Host state: threat %u, menu %u, trespassing %d, kills %u (targets %u), knocked out %u, spotted %u, bodies %u, challenges %u, in hand '%s'",
-                    s_S.threat, s_S.menu, (s_S.flags & PlayerFlag_Trespassing) ? 1 : 0, s_S.stats.kills, s_S.stats.targets,
+                Log("Host state: threat %u, menu %u, trespassing %d, downed %d, kills %u (targets %u), knocked out %u, spotted %u, bodies %u, challenges %u, in hand '%s'",
+                    s_S.threat, s_S.menu, (s_S.flags & PlayerFlag_Trespassing) ? 1 : 0, (s_S.flags & PlayerFlag_Downed) ? 1 : 0, s_S.stats.kills, s_S.stats.targets,
                     s_S.stats.knockouts, s_S.stats.spotted, s_S.stats.bodiesFound, s_S.stats.challenges, s_S.heldItem.c_str());
             }
 

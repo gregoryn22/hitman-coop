@@ -29,6 +29,7 @@ namespace Hotkeys {
         Regroup,
         WhereAreYou,
         ComeHere,
+        Revive,
         ReadyCheck,
         Countdown,
         SignalOk,
