@@ -1604,6 +1604,7 @@ void Session::ReleasePuppets() {
     m_Puppets.clear();
     m_UnfollowingUntil.clear();
     m_UnfollowCount.clear();
+    m_UnfollowSnapAt.clear();
     m_NpcOwner.clear();
     m_OwnerChangedAt.clear();
     m_ClientChasedUntil.clear();
@@ -1901,6 +1902,9 @@ void Session::UpdatePuppets(double p_Now) {
     if (m_PuppetFrame % 30 == 0)
         MeasurePuppetDrift();
 
+    if (!m_UnfollowingUntil.empty())
+        CorrectUnfollowing(p_Now, s_HaveLocal ? &s_Local : nullptr);
+
     for (auto& [s_Id, s_Puppet] : m_Puppets) {
         // The partner's takedown victim is placed by that stream (see UpdateAvatar).
         if (s_Id == m_VictimId || !m_Puppeted.count(s_Id))
@@ -2167,6 +2171,11 @@ void Session::MeasurePuppetDrift() {
             continue;
 
         const float s_Drift = Distance(s_Npc.xf.pos, s_It->second.placed.pos);
+        // How far its body went since the last check: a few metres is its legs walking it off; more
+        // is the game putting it somewhere (a scripted move, a ladder, a seat).
+        const float s_Moved = s_It->second.hasBody ? Distance(s_Npc.xf.pos, s_It->second.body) : 0.f;
+        s_It->second.body = s_Npc.xf.pos;
+        s_It->second.hasBody = true;
         m_LogCount.driftSum += s_Drift;
         ++m_LogCount.driftCount;
         m_LogCount.driftMax = std::max(m_LogCount.driftMax, s_Drift);
@@ -2181,9 +2190,51 @@ void Session::MeasurePuppetDrift() {
             m_UnfollowingUntil[s_Npc.id] = m_TickNow + s_For;
             s_It->second.offPlace = 0;
             ++m_LogCount.unfollowing;
-            Log(LogLevel::Info, "npc", "%016llx doesn't stay where it is put (%.1f m off): its own AI runs it here for %.0f s",
-                static_cast<unsigned long long>(s_Npc.id), s_Drift, s_For);
+            Transform s_Local;
+            const float s_ToUs = m_World.GetLocalAvatar(s_Local) ? Distance(s_Local.pos, s_Npc.xf.pos) : -1.f;
+            const std::string s_What = m_World.DescribeNpc(s_Npc.id);
+            Log(LogLevel::Info, "npc", "%016llx doesn't stay where it is put (%.1f m off, moved %.1f m in the last check, %.0f m from our 47, tension %d%s%s): "
+                "its own AI runs it here for %.0f s",
+                static_cast<unsigned long long>(s_Npc.id), s_Drift, s_Moved, s_ToUs, static_cast<int>(s_Npc.tension), s_What.empty() ? "" : ", ",
+                s_What.c_str(), s_For);
         }
+    }
+}
+
+// Puppets let go because they wouldn't stay put (MeasurePuppetDrift) run their own AI, and on it
+// they wandered off: 10 to 60 m from where the host had them, for minutes, the same few NPCs over
+// and over (seen in a live session in Paris; nothing drew a live NPC back). Away from our own 47
+// (npcPolicy.localBubble: near it, what it does around us plays out) one far from the partner's
+// copy is put back there, at most every unfollowSnapEvery; its AI carries on from there. A little
+// off is left alone (blending an NPC its own AI walks would only fight its legs), and so is one
+// searching or fighting here: that is this game's AI at work.
+void Session::CorrectUnfollowing(double p_Now, const Transform* p_Local) {
+    const NpcCorrectionPolicy& s_Policy = m_Config.npcPolicy;
+
+    for (const auto& s_Npc : Npcs()) {
+        if (!Unfollowing(s_Npc.id) || m_Puppeted.count(s_Npc.id) || !s_Npc.Alive() || KnockedOut(s_Npc) || OwnerOf(s_Npc.id) == MyOwner() ||
+            InContact(s_Npc.id) || !Streaming(s_Npc.id) || s_Npc.tension >= m_Config.ownerBusyTension)
+            continue;
+
+        if (const auto s_At = m_UnfollowSnapAt.find(s_Npc.id); s_At != m_UnfollowSnapAt.end() && p_Now - s_At->second < m_Config.unfollowSnapEvery)
+            continue;
+
+        Transform s_There;
+
+        if (!m_Puppets[s_Npc.id].xf.Sample(p_Now, s_There))
+            continue;
+
+        const float s_Drift = Distance(s_Npc.xf.pos, s_There.pos);
+        const float s_ToUs = p_Local ? Distance(p_Local->pos, s_Npc.xf.pos) : 1e9f;
+
+        if (s_Policy.Decide(s_Drift, s_ToUs) != NpcCorrectionPolicy::Action::Snap)
+            continue;
+
+        m_UnfollowSnapAt[s_Npc.id] = p_Now;
+        m_World.TeleportNpc(s_Npc.id, s_There);
+        ++m_LogCount.unfollowSnaps;
+        Log(LogLevel::Debug, "npc", "%016llx put back where the partner has it (%.1f m off, %.0f m from our 47)", static_cast<unsigned long long>(s_Npc.id),
+            s_Drift, s_ToUs);
     }
 }
 
@@ -2257,7 +2308,7 @@ void Session::LogStats(double p_Now) {
         " | npcs %zu listed, %zu ours, %zu puppets, %zu theirs without data"
         " | sent %.1f snapshots/s (%.0f npcs/s), %.1f poses/s (%.1f whole, %.0f bones each), %zu posed"
         " | got %.1f snapshots/s (%.0f npcs/s), %.1f poses/s, %u waiting for a whole one, %zu puppets posed"
-        " | %u changed hands, puppets +%u -%u (%u for no data, %u didn't stay put, %u hit by our 47) | puppet drift avg %.2f m, max %.2f m"
+        " | %u changed hands, puppets +%u -%u (%u for no data, %u didn't stay put, %u hit by our 47), %u put back | puppet drift avg %.2f m, max %.2f m"
         " | playback delay npcs %.0f ms, partner %.0f ms",
         IsSynced() ? "together" : "connected, not together", s_Stats.rttMs, m_MinRtt < 1e8 ? m_MinRtt : 0.0, s_Stats.pingMs, s_Stats.lossPercent,
         s_Stats.jitterMs, s_OutKbps, s_InKbps, s_Stats.reliablePending, static_cast<unsigned long long>(s_Stats.unreliableDeferred),
@@ -2267,7 +2318,7 @@ void Session::LogStats(double p_Now) {
         c.snapshotsOut / s_Span, c.npcsOut / s_Span, c.posesOut / s_Span, c.posesFullOut / s_Span,
         c.posesOut ? static_cast<double>(c.poseBonesOut) / c.posesOut : 0.0, m_PoseIds.size(),
         c.snapshotsIn / s_Span, c.npcsIn / s_Span, c.posesIn / s_Span, c.posesWaiting, s_Posed,
-        c.ownerChanges, c.puppetsOn, c.puppetsOff, c.staleReleased, c.unfollowing, c.claims,
+        c.ownerChanges, c.puppetsOn, c.puppetsOff, c.staleReleased, c.unfollowing, c.claims, c.unfollowSnaps,
         c.driftCount ? c.driftSum / c.driftCount : 0.0, c.driftMax,
         s_DelayCount ? s_DelaySum / s_DelayCount * 1000.0 : 0.0, m_RemoteAvatar.Delay() * 1000.0);
 }

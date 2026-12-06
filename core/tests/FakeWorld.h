@@ -113,6 +113,16 @@ public:
         }
     }
 
+    // Its own AI runs it: it carries on from where it is put (its wandering off, npcOffset, ends).
+    void TeleportNpc(uint64_t p_Id, const coop::Transform& p_Xf) override {
+        if (auto s_It = npcs.find(p_Id); s_It != npcs.end()) {
+            ++teleports[p_Id];
+            npcOffset.erase(p_Id);
+            s_It->second.xf = p_Xf;
+            npcPhase[p_Id] = PhaseFromPosition(p_Id, p_Xf.pos);
+        }
+    }
+
     void SetNpcPuppet(uint64_t p_Id, bool p_Puppet) override {
         if (p_Puppet)
             puppets.insert(p_Id);
@@ -224,6 +234,9 @@ public:
             float& s_Phase = npcPhase[s_Id];
             s_Phase += p_Dt * 1.2f / Radius(s_Id);
             s_Npc.xf.pos = NpcPosition(s_Id, s_Phase);
+
+            if (const auto s_Off = npcOffset.find(s_Id); s_Off != npcOffset.end())
+                s_Npc.xf.pos = s_Npc.xf.pos + s_Off->second;
         }
     }
 
@@ -273,6 +286,8 @@ public:
     std::vector<coop::NpcAlert> alerts;     // ours
     std::set<uint64_t> puppets;             // NPCs the partner runs (AI off here)
     std::set<uint64_t> unplaceable;         // SetNpcTransform does nothing for these
+    std::map<uint64_t, coop::Vec3> npcOffset; // walking on its own AI, its circle this far off (until put somewhere)
+    std::map<uint64_t, int> teleports;        // TeleportNpc, by NPC
     coop::LogLevel logLevel = coop::LogLevel::Debug;
     std::vector<std::string> logLines;
     bool paused = false;                    // our player has a pause menu open

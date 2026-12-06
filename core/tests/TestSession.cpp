@@ -512,6 +512,52 @@ TEST(Session_PuppetThatWontStayPutRunsItsOwnAi) {
     CHECK(d.clientWorld.puppets.count(0x1001));
 }
 
+// A puppet let go (it wouldn't stay put) that wanders off on its own AI, away from our 47, is put
+// back where the partner's game has it (seen in Paris: the same few NPCs 10 to 60 m off for minutes).
+TEST(Session_LetGoPuppetIsPutBackWhereThePartnerHasIt) {
+    SessionConfig s_Cfg;
+    s_Cfg.unfollowDrift = 3.f;
+    Duo d(48, s_Cfg, s_Cfg);
+    d.HostLoads(c_Miami, 3);
+    d.ClientLoads(c_Miami, 3, 0.f);
+    d.hostWorld.player.pos = FakeWorld::Center(0x1000);
+    d.clientWorld.player.pos = d.hostWorld.player.pos + Vec3 { 1.f, 0.f, 0.f };
+    // 0x1001 walks 28 to 50 m from the client's 47: outside its bubble. Its own AI walks it 30 m off.
+    d.clientWorld.unplaceable.insert(0x1001);
+    d.clientWorld.npcOffset[0x1001] = Vec3 { 0.f, 0.f, 30.f };
+    d.Start();
+    REQUIRE(d.StepUntilSynced(2.0));
+    d.Step(10.0);
+
+    CHECK(HasLogLine(d.clientWorld, "1001 doesn't stay where it is put"));
+    CHECK(!d.clientWorld.puppets.count(0x1001));
+    CHECK_MSG(d.clientWorld.teleports[0x1001] >= 1, "%d teleports", d.clientWorld.teleports[0x1001]);
+    CHECK(HasLogLine(d.clientWorld, "1001 put back where the partner has it"));
+    const float s_Apart = Distance(d.clientWorld.npcs[0x1001].xf.pos, d.hostWorld.npcs[0x1001].xf.pos);
+    CHECK_MSG(s_Apart < 3.f, "%.1f m apart", s_Apart);
+    CHECK(d.clientWorld.teleports[0x1000] == 0); // the others are puppets, placed as ever
+}
+
+// One near our own 47 is left to its own AI: what it does around us plays out.
+TEST(Session_LetGoPuppetNearUsIsLeftAlone) {
+    SessionConfig s_Cfg;
+    s_Cfg.unfollowDrift = 3.f;
+    Duo d(49, s_Cfg, s_Cfg);
+    d.HostLoads(c_Miami, 3);
+    d.ClientLoads(c_Miami, 3, 0.f);
+    d.hostWorld.player.pos = FakeWorld::Center(0x1001) + Vec3 { 2.f, 0.f, 0.f };
+    d.clientWorld.player.pos = FakeWorld::Center(0x1001);
+    d.clientWorld.unplaceable.insert(0x1001);
+    d.clientWorld.npcOffset[0x1001] = Vec3 { 0.f, 0.f, 8.f };
+    d.Start();
+    REQUIRE(d.StepUntilSynced(2.0));
+    d.Step(10.0);
+
+    CHECK(HasLogLine(d.clientWorld, "1001 doesn't stay where it is put"));
+    CHECK(!d.clientWorld.puppets.count(0x1001));
+    CHECK_MSG(d.clientWorld.teleports[0x1001] == 0, "%d teleports", d.clientWorld.teleports[0x1001]);
+}
+
 // Players crossing back and forth by an NPC: it changes hands at most once in ownerHoldTime (each
 // change wakes an AI with old orders: flipping NPCs slid and walked through walls).
 TEST(Session_NpcOwnershipHoldsAWhile) {

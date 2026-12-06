@@ -52,6 +52,8 @@ public:
     void ReleaseRemoteVictim() override;
     void ListNpcs(std::vector<coop::NpcState>& p_Out) const override;
     void SetNpcTransform(uint64_t p_Id, const coop::Transform& p_Xf) override;
+    void TeleportNpc(uint64_t p_Id, const coop::Transform& p_Xf) override;
+    std::string DescribeNpc(uint64_t p_Id) const override;
     void SetNpcPuppet(uint64_t p_Id, bool p_Puppet) override;
     bool IsLocallyPaused() const override;
     void SetPartnerPaused(bool p_Paused) override;

@@ -103,6 +103,11 @@ public:
     // moved there if the partner's copy is the one that counts (they moved it last, or it fell in
     // their game). True if it is moved.
     virtual bool CorrectBody(uint64_t /*p_Id*/, const Transform& /*p_Xf*/) { return false; }
+    // An NPC running its own AI here, put where the partner's game has it (see
+    // Session::CorrectUnfollowing). Not a puppet: its AI carries on from there, nothing holds it.
+    virtual void TeleportNpc(uint64_t p_Id, const Transform& p_Xf) { SetNpcTransform(p_Id, p_Xf); }
+    // A few words on an NPC for the log (its name, what it is doing): why one won't stay put.
+    virtual std::string DescribeNpc(uint64_t /*p_Id*/) const { return {}; }
 };
 
 struct SessionConfig {
@@ -147,7 +152,13 @@ struct SessionConfig {
     double deathConfirmDown = 1.0;
     double killEvidenceWait = 3.0;
     double unfollowTime = 20.0;
-    double unfollowTimeMax = 160.0;
+    // Was 160: the same few NPCs ran their own AI for minutes on end, 10 to 60 m from where the
+    // host had them (seen in a live session in Paris). Tried as puppets again sooner, and drawn back
+    // in between (unfollowSnapEvery).
+    double unfollowTimeMax = 40.0;
+    // An NPC let go (above) that has wandered off from the partner's copy, away from our own 47, is
+    // put back where the partner has it (npcPolicy), at most this often.
+    double unfollowSnapEvery = 2.0;
     // An NPC at this alert level or above stays with the game that runs it (2: agitated, so
     // anything but calm): its search or fight is in that game's AI only, and handed over
     // mid-search it stood where it was with the other game's AI knowing nothing (was 4: alerted).
@@ -322,6 +333,7 @@ private:
     bool Unfollowing(uint64_t p_Id) const; // a puppet that wouldn't stay put, running its own AI a while
     void ReleasePuppets();
     void UpdatePuppets(double p_Now);
+    void CorrectUnfollowing(double p_Now, const Transform* p_Local);
     uint8_t MyOwner() const { return m_Role == SessionRole::Client ? NpcOwner_Client : NpcOwner_Host; }
     uint8_t OwnerOf(uint64_t p_Id) const {
         const auto s_It = m_NpcOwner.find(p_Id);
@@ -354,6 +366,7 @@ private:
         uint32_t posesOut = 0, posesIn = 0;
         uint32_t posesFullOut = 0, poseBonesOut = 0, posesWaiting = 0; // waiting: changes for a pose we hadn't got
         uint32_t unfollowing = 0; // puppets that didn't stay where they were put, given their AI back
+        uint32_t unfollowSnaps = 0; // those put back where the partner has them (CorrectUnfollowing)
         uint32_t claims = 0;      // NPCs our 47 hit, taken over from the partner's game
         uint32_t ownerChanges = 0, puppetsOn = 0, puppetsOff = 0, staleReleased = 0;
         // How far puppets had got from where we last put them (their legs keep walking).
@@ -565,6 +578,8 @@ private:
         Transform placed;         // where we last put it (for the log's drift figure)
         bool hasPlaced = false;
         int offPlace = 0;           // drift checks in a row it was far from where we put it
+        Vec3 body;                  // its body at the last drift check: did it walk off, or jump?
+        bool hasBody = false;
         bool posed = false;
     };
     std::unordered_map<uint64_t, double> m_OwnerChangedAt; // host: when each NPC last changed hands
@@ -575,6 +590,7 @@ private:
     // ladder, a vehicle): their own AI runs until then, so at least their legs match their path.
     std::unordered_map<uint64_t, double> m_UnfollowingUntil;
     std::unordered_map<uint64_t, int> m_UnfollowCount; // times each was let go (the next time doubles)
+    std::unordered_map<uint64_t, double> m_UnfollowSnapAt; // when each was last put back (CorrectUnfollowing)
     Transform m_RemoteAvatarLast;
     bool m_HaveRemoteAvatar = false;
     double m_NextOwnerCheck = 0.0;

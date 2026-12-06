@@ -3056,6 +3056,36 @@ void SdkWorld::SetNpcTransform(uint64_t p_Id, const coop::Transform& p_Xf) {
     }
 }
 
+// Not a puppet: its own AI runs it here, and carries on from where it is put. Only the body is
+// moved (a pin would hold its drawn pose there half a second while its legs walked on).
+void SdkWorld::TeleportNpc(uint64_t p_Id, const coop::Transform& p_Xf) {
+    ZActor* s_Actor = FindNpc(p_Id);
+
+    if (!s_Actor || s_Actor == m_RemoteVictim || s_Actor == m_LocalVictim || s_Actor == m_PartnerActor || s_Actor->IsDead() || Pacified(s_Actor))
+        return;
+
+    m_NpcPins.erase(p_Id);
+    ZEntityRef s_Ref;
+    s_Actor->GetID(s_Ref);
+
+    if (auto* s_Spatial = s_Ref.QueryInterface<ZSpatialEntity>())
+        s_Spatial->SetObjectToWorldMatrixFromEditor(ToMatrix(p_Xf));
+}
+
+std::string SdkWorld::DescribeNpc(uint64_t p_Id) const {
+    ZActor* s_Actor = FindNpc(p_Id);
+
+    if (!s_Actor)
+        return "not found";
+
+    std::string s_Out = s_Actor->m_sActorName.c_str();
+
+    if (!s_Actor->m_bEnabled)
+        s_Out += ", disabled";
+
+    return s_Out;
+}
+
 void SdkWorld::FlushNpcPins() {
     m_PinScratch.clear();
 
