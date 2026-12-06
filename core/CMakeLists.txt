@@ -75,6 +75,7 @@ if (COOP_BUILD_TESTS)
     add_executable(coop_tests
             tests/Main.cpp
             tests/TestCore.cpp
+            tests/TestDowned.cpp
             tests/TestGameEvents.cpp
             tests/TestSession.cpp
     )

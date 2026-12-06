@@ -21,6 +21,7 @@ class ZTemplateEntityFactory;
 #include "SdkWorld.h"
 #include "TestChannel.h"
 #include "Updater.h"
+#include "coop/Downed.h"
 #include "coop/GameEvents.h"
 #include "coop/RelaySocket.h"
 #include "coop/Session.h"
@@ -269,6 +270,18 @@ private:
     double m_SmoothSince = 0.0;
     std::map<std::string, double> m_AwareSentAt;
     double m_LastRegroup = -100.0;
+
+    // Downed and revived (coop/Downed.h), on the game thread.
+    void UpdateDowned(double p_Now);
+    void GetUp(coop::Downed::Act p_Act);
+    void StartRevive(double p_Now);
+    coop::Downed m_Down;
+    bool m_InvincibleBefore = false;
+    bool m_PartnerWasDown = false;
+    bool m_ReviveReceived = false; // the partner's Coop_Revive, applied on the next frame
+    double m_ReviveStart = -1.0;   // our revive of the partner under way since, -1 none
+    double m_DownToldAt = 0.0;
+    std::atomic<bool> m_DownBlocksInput { false }; // read by the input hooks
     // The last join, retried when the connection is lost (not when refused or left).
     struct JoinMemory {
         std::string address, name, relay;
@@ -367,7 +380,7 @@ private:
 
     // Requests from the UI (render thread), handled on the game thread.
     struct Command {
-        enum class Kind { Host, Join, Leave, Chat, QuickChat, Regroup, Ping, ComeHere, ReadyCheck, Countdown, Signal, Kick, Reconnect } kind;
+        enum class Kind { Host, Join, Leave, Chat, QuickChat, Regroup, Ping, ComeHere, ReadyCheck, Countdown, Signal, Kick, Reconnect, Revive } kind;
         std::string address;   // join: code or address
         uint16_t port = 0;
         std::string name;
@@ -424,6 +437,7 @@ private:
     // No quicksaves while together: loading one later puts the two games out of step (the
     // partner's mission can only restart from the top).
     bool m_NoSaves = true;
+    bool m_DownedRevive = true; // downed, not dead, while the partner is up (coop/Downed.h)
     uint32_t m_SavesBlocked = 0;
     bool m_Hotkeys = true;
     bool m_WaitForPartner = true;
@@ -438,6 +452,7 @@ private:
     std::atomic<bool> m_SoundsSetting { true };
     std::atomic<bool> m_PartnerShotsSetting { true };
     std::atomic<bool> m_NoSavesSetting { true };
+    std::atomic<bool> m_DownedReviveSetting { true };
     std::atomic<bool> m_StreamerSetting { false };
     std::atomic<bool> m_MapNoPauseSetting { false };
     std::atomic<bool> m_TargetAssistSetting { false };

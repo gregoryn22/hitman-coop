@@ -23,6 +23,9 @@ What the scenarios check:
            sync check finds them in place, their AI is skipped; the bot stops sending them:
            they get their own AI back; the bot comes back: they return to the host.
   restart  (after npc) the mission restarted with the bot in it: no crash, in sync again.
+  downed   47's health dropped low puts him down, not dead: the bot is told, he can't walk, the
+           bot's revive gets him up, left alone he gets up beside the bot, not kept with the bot
+           down already; and 47 revives the downed bot.
   installers  no game needed: fake 3.290 and 3.280 game folders (with another mod already in),
            the Windows installer and, through WSL, the Linux one: the right build goes in, the
            other mod stays, uninstall puts everything back.
@@ -1197,7 +1200,119 @@ def scenario_shots(g, r, ctx):
     r.check("no crash through the shots", g.running() and not os.path.exists(g.cmd + ".crash"))
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave}
+def scenario_downed(g, r, ctx):
+    """Downed and revived (coop/Downed.h): 47's health dropped low (as a hit leaves it) puts him down,
+    not dead: the bot is told, 47 can't walk, the bot's revive gets him up; left alone he gets up
+    beside the bot; with the bot down already he isn't kept; and 47 revives the downed bot."""
+    scenario_bodies_setup(g, r, ctx)
+    p = ctx["partner"]
+    p.send("beside")
+    time.sleep(2)
+
+    def health(set_to=None):
+        s = len(g.log())
+        g.command("health" + ("" if set_to is None else f" {set_to}"))
+        line = g.wait_log(r"health -?[\d.]+, down \d", 5, s)
+        m = re.search(r"health (-?[\d.]+), down (\d)", line or "")
+        return (float(m.group(1)), m.group(2) == "1") if m else (None, None)
+
+    hp, _ = health()
+    r.note(f"health at the start: {hp}")
+    r.check("our 47's health can be read", hp is not None and hp > 0, hp)
+    if hp is None or hp <= 0:
+        return
+
+    # Which actions the game asks about (the names the downed block lets through or not).
+    g.command("inputlog")
+    time.sleep(4)
+    for l in g.log()[-6:]:
+        if "actions:" in l:
+            r.note(l.split("| ", 1)[-1][:1500])
+
+    # Down.
+    s0 = len(g.log())
+    b0 = len(p.output())
+    health(0.1)
+    down = g.wait_log(r"downed +\| we are down", 5, s0)
+    r.check("low health puts 47 down", down is not None, down)
+    time.sleep(1.5)
+    told = [l for l in p.output()[b0:] if "downed 1" in l]
+    r.check("the bot is told the host is down", bool(told), told[-1:] or p.output()[-3:])
+    g.shot("downed")
+
+    # Can't walk while down: W held for 1.5 s.
+    before = g.status().get("local")
+    press_scan(0x11, 1.5)
+    time.sleep(0.5)
+    after = g.status().get("local")
+    moved = None
+    if before and after:
+        moved = sum((a - b) ** 2 for a, b in zip(after, before)) ** 0.5
+    r.metrics["moved while down (m)"] = moved
+    r.check("47 doesn't walk while down", moved is not None and moved < 0.5, moved)
+    g.command("inputlog")
+    time.sleep(4)
+    for l in g.log()[-6:]:
+        if "actions:" in l:
+            r.note("down: " + l.split("| ", 1)[-1][:600])
+    hp, is_down = health(0.05)
+    time.sleep(1)
+    hp2, _ = health()
+    r.check("still down, and alive", is_down and hp2 is not None and hp2 > 0, (hp2, is_down))
+
+    # The bot revives us.
+    s1 = len(g.log())
+    p.send("event Coop_Revive")
+    up = g.wait_log(r"downed +\| up \(revived\)", 5, s1)
+    r.check("the bot's revive gets 47 up", up is not None, up)
+    got = numbers(up, r"health ([\d.]+)")
+    r.check("up with half health", got is not None and 0.45 <= got[0] <= 0.55, up)
+    before = g.status().get("local")
+    press_scan(0x11, 1.0)
+    time.sleep(0.5)
+    after = g.status().get("local")
+    if before and after:
+        r.metrics["moved after the revive (m)"] = sum((a - b) ** 2 for a, b in zip(after, before)) ** 0.5
+
+    # Nobody comes: up beside the bot.
+    g.command("bleedout 6")
+    s2 = len(g.log())
+    health(0.1)
+    r.check("down again", g.wait_log(r"downed +\| we are down", 5, s2) is not None)
+    up = g.wait_log(r"downed +\| up \(respawned\)", 12, s2)
+    r.check("left alone, 47 gets up (beside the bot)", up is not None and g.wait_log(r"regroup +\| our 47 moved behind the stand-in", 1, s2) is not None, up)
+    got = numbers(up, r"health ([\d.]+)")
+    r.check("up with half health after the bleed-out", got is not None and 0.45 <= got[0] <= 0.55, up)
+    g.command("bleedout 60")
+    time.sleep(1)
+
+    # The bot down already: our near-death isn't kept (it would be the one that ends the mission).
+    s3 = len(g.log())
+    p.send("down")
+    r.check("we hear the bot is down", g.wait_log(r"downed +\| the partner is down", 5, s3) is not None)
+    hp, is_down = health(0.1)
+    r.check("with the bot down, 47 doesn't go down", is_down is False, (hp, is_down))
+    health(1.0)
+    g.shot("partner-down")
+
+    # We revive the bot: beside it, the revive key, 3 s.
+    b1 = len(p.output())
+    s4 = len(g.log())
+    g.command("revive")
+    started = g.wait_log(r"downed +\| reviving the partner", 5, s4)
+    r.check("47 starts reviving the bot", started is not None, started or [l for l in g.log()[s4:] if "revive" in l.lower()][-2:])
+    done = g.wait_log(r"downed +\| we revived the partner", 6, s4)
+    r.check("after 3 s the revive is done", done is not None, done)
+    time.sleep(1)
+    sent = [l for l in p.output()[b1:] if "Coop_Revive" in l]
+    r.check("the bot gets the revive", bool(sent), sent[-1:] or p.output()[-3:])
+    p.send("up")
+    time.sleep(1)
+    r.check("no crash through downed and revived", g.running() and not os.path.exists(g.cmd + ".crash"))
+    r.check("still in sync", bool(g.status().get("synced")), g.status().get("state"))
+
+
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave, "downed": scenario_downed}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 

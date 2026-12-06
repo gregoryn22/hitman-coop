@@ -11,12 +11,14 @@
 #include "PoseHook.h"
 #include "TypeDump.h"
 #include "ShotEcho.h"
+#include "coop/Math.h"
 
 #include <Windows.h>
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <chrono>
 #include <exception>
 #include <filesystem>
@@ -651,6 +653,7 @@ void HitmanCoop::LoadSettings() {
     m_Sounds = GetSettingBool("general", "sounds", true);
     m_PartnerShots = GetSettingBool("general", "partner_gunshots", true);
     m_NoSaves = GetSettingBool("general", "no_saves_together", true);
+    m_DownedRevive = GetSettingBool("general", "downed_revive", true);
     m_Hotkeys = GetSettingBool("general", "hotkeys", true);
     m_WaitForPartner = GetSettingBool("general", "start_together", true);
     m_HudCorner = std::clamp(static_cast<int>(GetSettingInt("general", "hud_corner", 0)), 0, 3);
@@ -757,6 +760,7 @@ void HitmanCoop::ApplySettings() {
     m_SoundsSetting = m_Sounds;
     m_PartnerShotsSetting = m_PartnerShots;
     m_NoSavesSetting = m_NoSaves;
+    m_DownedReviveSetting = m_DownedRevive;
     m_HotkeysSetting = m_Hotkeys;
     m_WaitForPartnerSetting = m_WaitForPartner;
     m_StreamerSetting = m_Streamer;
@@ -819,6 +823,7 @@ void HitmanCoop::SaveSettings() {
     SetSettingBool("general", "sounds", m_Sounds);
     SetSettingBool("general", "partner_gunshots", m_PartnerShots);
     SetSettingBool("general", "no_saves_together", m_NoSaves);
+    SetSettingBool("general", "downed_revive", m_DownedRevive);
     SetSettingBool("general", "hotkeys", m_Hotkeys);
     SetSettingBool("general", "start_together", m_WaitForPartner);
     SetSettingInt("general", "hud_corner", m_HudCorner);
@@ -970,6 +975,8 @@ void HitmanCoop::UpdateHotkeys(double p_Now) {
             PushCommand({ Command::Kind::Ping });
         else if (s_Action == Action::ComeHere)
             PushCommand({ Command::Kind::ComeHere });
+        else if (s_Action == Action::Revive)
+            PushCommand({ Command::Kind::Revive });
         else if (s_Action == Action::ReadyCheck)
             PushCommand({ Command::Kind::ReadyCheck });
         else if (s_Action == Action::Countdown)
@@ -1034,6 +1041,11 @@ bool HitmanCoop::OnTeamEvent(const std::string& p_Name, const std::string& p_Jso
     const std::string& s_Partner = m_FrameStatus.peerName.empty() ? std::string("Your partner") : m_FrameStatus.peerName;
     const std::string s_ReadyKey = Hotkeys::Name(Hotkeys::Get(Hotkeys::Action::ReadyCheck));
     const std::string s_RegroupKey = Hotkeys::Name(Hotkeys::Get(Hotkeys::Action::Regroup));
+
+    if (p_Name == "Coop_Revive") {
+        m_ReviveReceived = true;
+        return true;
+    }
 
     if (p_Name == "Coop_ReadyCheck") {
         m_PartnerAskedReadyAt = s_Now;
@@ -1257,9 +1269,175 @@ void HitmanCoop::UpdatePlayerState() {
     if (!m_WindowActive || s_Process != GetCurrentProcessId())
         s_State.flags |= coop::PlayerFlag_Away;
 
+    if (m_Down.IsDown())
+        s_State.flags |= coop::PlayerFlag_Downed;
+
     s_State.colour = m_ColourSetting;
     s_State.heldItem = m_World.LocalHeldItem();
     m_Session->SetLocalPlayerState(s_State);
+}
+
+// Downed and revived (coop/Downed.h): every frame, on the game thread.
+void HitmanCoop::UpdateDowned(double p_Now) {
+    using Act = coop::Downed::Act;
+    const std::string s_Partner = m_FrameStatus.peerName.empty() ? std::string("Your partner") : m_FrameStatus.peerName;
+    const std::string s_Key = Hotkeys::Name(Hotkeys::Get(Hotkeys::Action::Revive));
+    const bool s_InMission = m_World.IsInScene() && SdkWorld::IsMissionScene(m_World.CurrentScene().scene);
+    const bool s_Together = s_InMission && m_Session && m_FrameStatus.synced && m_World.HasPartner() && m_DownedReviveSetting;
+    const bool s_PartnerDown = s_Together && m_FrameStatus.peerStateKnown && (m_FrameStatus.peerState.flags & coop::PlayerFlag_Downed);
+
+    // The partner went down, or got up.
+    if (s_PartnerDown != m_PartnerWasDown) {
+        m_PartnerWasDown = s_PartnerDown;
+
+        if (s_PartnerDown) {
+            m_World.Pulse();
+            m_World.NotifyAs(SdkWorld::ToastKind::Warning, s_Partner + " is down! Go to them and press " + (s_Key.empty() ? std::string("the revive key") : s_Key) +
+                " beside them to revive them.");
+            m_Test.Trace("downed: the partner is down");
+        }
+        else {
+            m_ReviveStart = -1.0;
+            m_Test.Trace("downed: the partner is up");
+        }
+    }
+
+    // Our revive of the partner: we stay beside them for c_ReviveSeconds.
+    if (m_ReviveStart >= 0.0) {
+        constexpr double c_ReviveSeconds = 3.0;
+        coop::Transform s_Local;
+        coop::Vec3 s_Them;
+        const bool s_Near = s_PartnerDown && m_World.GetLocalAvatar(s_Local) && m_World.GetPartnerPosition(s_Them) &&
+            coop::Distance(s_Local.pos, s_Them) <= 3.f;
+
+        if (!s_Near) {
+            m_ReviveStart = -1.0;
+
+            if (s_PartnerDown)
+                m_World.Notify("Revive stopped: stay beside " + s_Partner + ".");
+        }
+        else if (p_Now - m_ReviveStart >= c_ReviveSeconds) {
+            m_ReviveStart = -1.0;
+            m_Session->SendMissionEvent("Coop_Revive", "");
+            m_World.NotifyAs(SdkWorld::ToastKind::Partner, "You revived " + s_Partner + ".");
+            m_Test.Trace("downed: we revived the partner");
+        }
+    }
+
+    if (!s_InMission) {
+        if (m_Down.IsDown())
+            GetUp(Act::GiveUp);
+
+        m_Down.Reset();
+        m_ReviveReceived = false;
+        m_ReviveStart = -1.0;
+        m_DownBlocksInput = false;
+        return;
+    }
+
+    Act s_Act = Act::None;
+
+    if (m_ReviveReceived) {
+        m_ReviveReceived = false;
+        s_Act = m_Down.Revive();
+    }
+
+    if (s_Act == Act::None) {
+        // No health to read (an older game): never down.
+        const float s_Health = m_World.LocalHealth();
+        s_Act = m_Down.Update(p_Now, s_Health < 0.f ? 1.f : s_Health, s_Together, s_PartnerDown);
+    }
+
+    switch (s_Act) {
+        case Act::GoDown: {
+            m_InvincibleBefore = m_World.SetLocalInvincible(true);
+            m_DownToldAt = p_Now;
+            m_World.NotifyAs(SdkWorld::ToastKind::Warning, "You're down! " + s_Partner + " has " +
+                std::to_string(static_cast<int>(m_Down.Config().bleedOut)) + " s to revive you, or you get up beside them.");
+            m_Session->SendMissionEvent("Coop_Down", "");
+            BlackBox::Note("downed", "our 47 is down");
+            m_Test.Trace("downed: we are down");
+            break;
+        }
+        case Act::Revived:
+        case Act::Respawn:
+        case Act::GiveUp:
+            GetUp(s_Act);
+            break;
+        default:
+            break;
+    }
+
+    if (m_Down.IsDown()) {
+        // Kept on: the game turns it off now and then (a cutscene, a checkpoint).
+        m_World.SetLocalInvincible(true);
+
+        if (p_Now - m_DownToldAt >= 15.0) {
+            m_DownToldAt = p_Now;
+            m_World.NotifyAs(SdkWorld::ToastKind::Warning, "Down: " + std::to_string(static_cast<int>(m_Down.SecondsLeft(p_Now) + 0.5)) + " s left for " + s_Partner + " to revive you.");
+        }
+    }
+
+    // The menus keep working while down.
+    m_DownBlocksInput = m_Down.IsDown() && !GamePause::MenuOpen();
+}
+
+void HitmanCoop::GetUp(coop::Downed::Act p_Act) {
+    using Act = coop::Downed::Act;
+    const std::string s_Partner = m_FrameStatus.peerName.empty() ? std::string("your partner") : m_FrameStatus.peerName;
+    m_World.SetLocalInvincible(m_InvincibleBefore);
+    m_DownBlocksInput = false;
+
+    if (p_Act == Act::Revived || p_Act == Act::Respawn)
+        m_World.SetLocalHealth(m_Down.Config().getUpWith);
+
+    std::string s_Why;
+
+    if (p_Act == Act::Revived)
+        m_World.NotifyAs(SdkWorld::ToastKind::Partner, s_Partner + " revived you. Back on your feet!");
+    else if (p_Act == Act::Respawn) {
+        const bool s_Moved = m_World.RegroupToPartner(s_Why);
+        m_World.NotifyAs(SdkWorld::ToastKind::Partner, s_Moved ? "Nobody came: you got up beside " + s_Partner + "." : "Nobody came: you got up.");
+    }
+    else if (m_FrameStatus.synced && m_FrameStatus.peerStateKnown && (m_FrameStatus.peerState.flags & coop::PlayerFlag_Downed))
+        m_World.NotifyAs(SdkWorld::ToastKind::Warning, "You're both down: the next hit ends the mission.");
+
+    if (m_Session && m_FrameStatus.synced)
+        m_Session->SendMissionEvent("Coop_Up", p_Act == Act::Revived ? "revived" : p_Act == Act::Respawn ? "respawned" : "gave up");
+
+    BlackBox::Note("downed", p_Act == Act::Revived ? "revived" : p_Act == Act::Respawn ? "got up beside the partner" : "back to the game's rules");
+    char s_Health[32];
+    std::snprintf(s_Health, sizeof(s_Health), ", health %.2f", m_World.LocalHealth());
+    m_Test.Trace(std::string("downed: up (") + (p_Act == Act::Revived ? "revived" : p_Act == Act::Respawn ? "respawned" : "gave up") + ")" + s_Health);
+}
+
+void HitmanCoop::StartRevive(double p_Now) {
+    const std::string s_Partner = m_FrameStatus.peerName.empty() ? std::string("Your partner") : m_FrameStatus.peerName;
+    coop::Transform s_Local;
+    coop::Vec3 s_Them;
+
+    if (!m_PartnerWasDown) {
+        m_World.Notify(s_Partner + " isn't down.");
+        return;
+    }
+
+    if (m_ReviveStart >= 0.0)
+        return;
+
+    if (!m_World.GetLocalAvatar(s_Local) || !m_World.GetPartnerPosition(s_Them))
+        return;
+
+    const float s_Distance = coop::Distance(s_Local.pos, s_Them);
+    m_Test.Trace("downed: revive asked, the partner " + m_World.Distance(s_Distance) + " away");
+
+    if (s_Distance > 2.5f) {
+        m_World.Notify("Get beside " + s_Partner + " to revive them (" + m_World.Distance(s_Distance) + " away).");
+        return;
+    }
+
+    m_ReviveStart = p_Now;
+    m_World.NotifyAs(SdkWorld::ToastKind::Partner, "Reviving " + s_Partner + ": stay beside them for 3 s...");
+    m_Test.Trace("downed: reviving the partner");
 }
 
 void HitmanCoop::ShowDebrief() {
@@ -1397,6 +1575,11 @@ void HitmanCoop::ProcessCommands(double p_Now) {
                 m_World.Notify("You regrouped with " + m_Session->Status().peerName + ".");
             }
 
+            continue;
+        }
+
+        if (s_Command.kind == Command::Kind::Revive) {
+            StartRevive(p_Now);
             continue;
         }
 
@@ -1796,6 +1979,8 @@ void HitmanCoop::OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent) {
             m_BusyTold = false; // the session told the partner already
     }
 
+    UpdateDowned(s_Now);
+
     if (!m_Session)
         m_FrameStatus = {};
 
@@ -1980,6 +2165,18 @@ void HitmanCoop::RunTestChannel(double p_Now) {
         }
         else if (s_Verb == "friendlyhit")
             ++m_FriendlyHits;
+        else if (s_Verb == "health") {
+            // health [fraction]: our 47's health, set to that first if given (as a hit would leave it).
+            if (!s_Arg.empty())
+                m_World.SetLocalHealth(static_cast<float>(std::atof(s_Arg.c_str())));
+            char s_Text[96];
+            std::snprintf(s_Text, sizeof(s_Text), "health %.2f, down %d", m_World.LocalHealth(), m_Down.IsDown() ? 1 : 0);
+            m_Test.Trace(s_Text);
+        }
+        else if (s_Verb == "revive")
+            m_Commands.push_back({ Command::Kind::Revive }); // (m_CommandMutex is held here)
+        else if (s_Verb == "bleedout")
+            m_Down.Config().bleedOut = std::clamp(std::atof(s_Arg.c_str()), 1.0, 600.0);
         else if (s_Verb == "summary")
             ShowDebrief();
         else if (s_Verb == "hideoverlay")
@@ -2834,6 +3031,16 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, void, OnWindowActivated, ZApplicationEngineWin3
 
 DEFINE_ZHM_PLUGIN(HitmanCoop);
 
+// While our 47 is down: what he can still do (look around, Instinct, the menus); every other
+// action reads as not pressed, or zero.
+static bool DownedAllows(const char* p_Action) {
+    for (const char* s_Part : { "Camera", "Look", "Instinct", "Pause", "Menu", "Map", "Notebook", "Cancel", "Accept", "Back", "Start", "Select", "Tab", "Chat" })
+        if (std::strstr(p_Action, s_Part))
+            return true;
+
+    return false;
+}
+
 DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnInputDigital, ZInputAction* th, int32_t p_ControllerId) {
     if (!th || !th->m_szName)
         return HookResult<bool>(HookAction::Continue());
@@ -2843,6 +3050,9 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, bool, OnInputDigital, ZInputAction* th, int32_t
 
     if (s_Now < m_InputLogUntil)
         m_InputSeen.insert(th->m_szName);
+
+    if (m_DownBlocksInput && !DownedAllows(th->m_szName))
+        return HookResult<bool>(HookAction::Return(), false);
 
     if (m_PressAction == th->m_szName) {
         if (m_PressPending) {
@@ -2866,6 +3076,9 @@ DEFINE_PLUGIN_DETOUR(HitmanCoop, float, OnInputAnalog, ZInputAction* th, int32_t
 
     if (s_Now < m_InputLogUntil)
         m_AnalogSeen.insert(th->m_szName);
+
+    if (m_DownBlocksInput && !DownedAllows(th->m_szName))
+        return HookResult<float>(HookAction::Return(), 0.f);
 
     const auto s_Hold = m_AnalogHolds.find(th->m_szName);
 
