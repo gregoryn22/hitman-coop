@@ -1213,7 +1213,7 @@ def scenario_downed(g, r, ctx):
     s = len(g.log())
     g.command("health 0.1")
     off = g.wait_log(r"health -?[\d.]+, down \d", 5, s)
-    r.check("off by default: low health doesn't put 47 down", off is not None and off.endswith("down 0"), off)
+    r.check("off by default: low health doesn't put 47 down", off is not None and "down 0" in off, off)
     g.command("health 1.0")
     g.command("downedrevive on")
     time.sleep(1)
@@ -1343,6 +1343,85 @@ def mouse_move(dx, steps=20):
         time.sleep(0.02)
 
 
+def scenario_lethal(g, r, ctx):
+    """One-hit deaths caught (the health reserve): with downed-and-revived on and the bot up, 47's
+    most is doubled and the old most put under his health; health set the way a hit that would have
+    killed him from full leaves it (into the reserve) puts him down, alive; revived, his health is
+    as before; with the bot down the reserve is taken out; off, it's out; after Restart Mission it's
+    back once, not twice."""
+    scenario_bodies_setup(g, r, ctx)
+    p = ctx["partner"]
+    p.send("beside")
+    time.sleep(2)
+
+    def health():
+        s = len(g.log())
+        g.command("health")
+        line = g.wait_log(r"health -?[\d.]+, down \d \(game:", 5, s) or ""
+        m = re.search(r"health (-?[\d.]+), down (\d) \(game: ([\d.]+) of ([\d.]+), reserve ([\d.]+)\)", line)
+        return {"real": float(m.group(1)), "down": m.group(2) == "1", "hp": float(m.group(3)), "max": float(m.group(4)),
+                "reserve": float(m.group(5))} if m else {"line": line}
+
+    h0 = health()
+    r.note(f"off: {h0}")
+    r.check("off by default: no reserve", h0.get("reserve") == 0, h0)
+    s0 = len(g.log())
+    g.command("downedrevive on")
+    r.check("on: the reserve goes in", g.wait_log(r"health reserve in", 5, s0) is not None)
+    h = health()
+    r.note(f"on: {h}")
+    r.check("47's most doubled, the reserve its old most, health reads as before",
+            h.get("reserve", 0) > 0 and abs(h["max"] - 2 * h["reserve"]) < 0.5 and abs(h["real"] - h0.get("real", -9)) < 0.02, h)
+
+    # A hit that kills from full: the game's health left at 30% of its (doubled) most, under the old most.
+    s1 = len(g.log())
+    g.command("rawhealth 0.3")
+    down = g.wait_log(r"downed +\| we are down", 5, s1)
+    r.check("a hit that would have killed him puts 47 down", down is not None, down)
+    time.sleep(2)
+    h = health()
+    r.check("down and alive", h.get("down") and g.running() and h.get("hp", 0) > 0, h)
+    g.shot("lethal-down")
+    s2 = len(g.log())
+    p.send("event Coop_Revive")
+    up = g.wait_log(r"downed +\| up \(revived\)", 5, s2)
+    r.check("revived: up with half health (above the reserve)", up is not None and "health 0.50" in up, up)
+    h = health()
+    r.check("the reserve still in after the revive", h.get("reserve", 0) > 0 and abs(h["max"] - 2 * h["reserve"]) < 0.5, h)
+
+    # Low health: the red edge (a screenshot to look at).
+    g.command("health 0.3")  # (above the 25% that puts him down)
+    time.sleep(1)
+    g.shot("lethal-low-health")
+    g.command("health 0.8")
+
+    # The bot down: the reserve out (a hit that kills now ends the mission); up again: back in.
+    s3 = len(g.log())
+    p.send("down")
+    out = g.wait_log(r"health reserve out", 5, s3)
+    h = health()
+    r.check("with the bot down the reserve is out", out is not None and h.get("reserve") == 0 and 0.77 < h["real"] < 0.97, h)  # (he heals a little meanwhile)
+    s4 = len(g.log())
+    p.send("up")
+    r.check("the bot up: the reserve back in", g.wait_log(r"health reserve in", 5, s4) is not None)
+
+    # Restart Mission: the reserve in once (not on top of the old one).
+    g.command("restart")
+    g.wait("the mission back after the restart", lambda s: s.get("inScene") and s.get("synced"), 150)
+    time.sleep(8)
+    h = health()
+    r.note(f"after the restart: {h}")
+    r.check("after Restart Mission: the reserve in once, health full", h.get("reserve", 0) > 0 and abs(h["max"] - 2 * h["reserve"]) < 0.5 and h.get("real", 0) > 0.95, h)
+
+    # Off: out, health as it was.
+    s5 = len(g.log())
+    g.command("downedrevive off")
+    out = g.wait_log(r"health reserve out", 5, s5)
+    h = health()
+    r.check("off: the reserve out, health as before", out is not None and h.get("reserve") == 0 and h.get("real", 0) > 0.95, h)
+    r.check("no crash", g.running() and not os.path.exists(g.cmd + ".crash"))
+
+
 def scenario_spectate(g, r, ctx):
     """Spectating while down: after a moment the screen follows the bot's stand-in (behind its
     shoulder) as it walks, the mouse turns the view around it, the spectate key switches to our own
@@ -1356,6 +1435,9 @@ def scenario_spectate(g, r, ctx):
 
     def dist(a, b):
         return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5 if a and b else None
+
+    # (After a restart the mission's intro has the camera first.)
+    g.wait("the game's camera on 47", lambda s: dist(s.get("camera", {}).get("pos"), s.get("local")) < 6, 60)
 
     s0 = len(g.log())
     g.command("health 0.1")
@@ -1441,7 +1523,7 @@ def scenario_spectate(g, r, ctx):
     g.command("downedrevive off")  # as it was (off by default), for the scenarios after
 
 
-GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave, "downed": scenario_downed, "spectate": scenario_spectate}
+GAME_SCENARIOS = {"extras": scenario_extras, "smoke": scenario_smoke, "npc": scenario_npc, "bodies": scenario_bodies, "bodyprobe": scenario_bodyprobe, "restart": scenario_restart, "pickup": scenario_pickup, "shots": scenario_shots, "restartheld": scenario_restartheld, "nosave": scenario_nosave, "downed": scenario_downed, "spectate": scenario_spectate, "lethal": scenario_lethal}
 SCENARIOS = list(GAME_SCENARIOS) + ["netsim", "installers"]
 
 

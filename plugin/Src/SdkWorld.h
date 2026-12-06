@@ -21,6 +21,7 @@
 #include "Glacier/ZMath.h"
 #include "Glacier/ZResource.h"
 
+class ZHM5Health;
 class ZActor;
 class ZGlobalOutfitKit;
 class ZTemplateEntityFactory;
@@ -164,6 +165,10 @@ public:
         std::vector<coop::Vec3> partnerBones;
         std::vector<int32_t> partnerParents;
         bool pulse = false;         // "where are you?": the partner's tag stands out
+        // Low health, 0 (fine) to 1: a red edge, as the game's own doesn't show with the health
+        // reserve in (it sees him at half health at worst). Down: a slow red pulse.
+        float lowHealth = 0.f;
+        bool down = false;
         int signal = -1;            // the partner's signal over their head (Signal_*), -1: none
         float signalAge = 0.f;
         float markSeconds = 20.f;
@@ -190,10 +195,17 @@ public:
     bool RegroupToPartner(std::string& p_Why);
 
     // Downed (see coop/Downed.h). Our 47's health, a fraction of his most: -1 when there's no 47
-    // (or this build can't read it).
+    // (or this build can't read it). With the reserve in, what's above it.
     float LocalHealth() const;
-    // Health as that fraction of his most; false if it can't.
+    // Health as that fraction of his most (above the reserve, when it's in); false if it can't.
     bool SetLocalHealth(float p_Fraction);
+    // The health reserve, while downed-and-revived can catch his fall: his most doubled, the old
+    // most added under his health. A hit that would have killed him leaves him in the reserve,
+    // alive, and he goes down. On: put in (again, if the game set his health anew); off: taken out.
+    void UpdateHealthReserve(bool p_On);
+    bool HealthReserveIn() const;
+    bool SetRawHealth(float p_Fraction); // test: the game's own health, reserve and all
+    std::string DescribeHealth() const;
     // The game's own invincibility (the cheat's): damage leaves him standing. Returns what it was.
     bool SetLocalInvincible(bool p_On);
 
@@ -512,6 +524,10 @@ public:
     mutable double m_HeldCheckAt = 0.0;
     mutable std::string m_HeldItem;
     mutable std::string m_BackItem; // on our 47's back (see LocalHeldItem)
+
+    float m_ReserveBase = 0.f; // the most 47's health was before the reserve doubled it
+    float ReserveIn(const ZHM5Health* p_Health) const;
+    ZHM5Health* LocalHealthObject() const;
 
     // Spectating (see StartSpectate): what the screen showed before, to give it back.
     ZEntityRef m_SpectateSource;

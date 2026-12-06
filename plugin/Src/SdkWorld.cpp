@@ -6481,6 +6481,11 @@ SdkWorld::Overlay SdkWorld::BuildOverlay() const {
 
     s_Out.pulse = m_Now < m_PulseUntil;
 
+    if (HealthReserveIn()) {
+        const float s_Health = LocalHealth();
+        s_Out.lowHealth = s_Health < 0.f ? 0.f : std::clamp((0.5f - s_Health) / 0.5f, 0.f, 1.f);
+    }
+
     s_Out.markSeconds = static_cast<float>(m_MarkSeconds);
 
     if (m_PartnerSignal >= 0 && m_Now - m_PartnerSignalAt < 4.0) {
@@ -6559,25 +6564,96 @@ bool SdkWorld::RegroupToPartner(std::string& p_Why) {
     return true;
 }
 
+// The health reserve (see UpdateHealthReserve): its size, when it's in place. A max the game set
+// again (a new mission, a restart) isn't twice the one we doubled: no reserve in it.
+float SdkWorld::ReserveIn(const ZHM5Health* p_Health) const {
+#if COOP_LEGACY_SDK
+    (void) p_Health;
+    return 0.f;
+#else
+    if (!p_Health || !(m_ReserveBase > 0.f))
+        return 0.f;
+
+    const float s_Max = p_Health->m_fMaxHitPoints.Get();
+    return std::abs(s_Max - 2.f * m_ReserveBase) <= 0.01f * m_ReserveBase ? m_ReserveBase : 0.f;
+#endif
+}
+
+ZHM5Health* SdkWorld::LocalHealthObject() const {
+#if COOP_LEGACY_SDK
+    return nullptr;
+#else
+    if (!m_InScene)
+        return nullptr;
+
+    auto s_Player = SDK()->GetLocalPlayer();
+    return s_Player && s_Player.m_pInterfaceRef ? s_Player.m_pInterfaceRef->m_pHealth : nullptr;
+#endif
+}
+
+void SdkWorld::UpdateHealthReserve(bool p_On) {
+#if COOP_LEGACY_SDK
+    (void) p_On;
+#else
+    ZHM5Health* s_Health = LocalHealthObject();
+
+    if (!s_Health)
+        return;
+
+    const float s_Reserve = ReserveIn(s_Health);
+    const float s_Hp = s_Health->m_fHitPoints.Get();
+    const float s_Max = s_Health->m_fMaxHitPoints.Get();
+
+    if (p_On && s_Reserve == 0.f && s_Max > 0.f && s_Hp > 0.f) {
+        // Twice the most, the old most added under what he has: a hit takes from the same health
+        // as ever, and one that would have killed him leaves him in the reserve.
+        m_ReserveBase = s_Max;
+        s_Health->m_fMaxHitPoints.Set(2.f * s_Max);
+        s_Health->m_fHitPoints.Set(s_Hp + s_Max);
+
+        if (m_Trace) {
+            char s_Text[96];
+            std::snprintf(s_Text, sizeof(s_Text), "health reserve in: %.0f under %.0f", s_Max, s_Hp);
+            m_Trace(s_Text);
+        }
+    }
+    else if (!p_On && s_Reserve > 0.f) {
+        s_Health->m_fMaxHitPoints.Set(s_Reserve);
+        s_Health->m_fHitPoints.Set(std::clamp(s_Hp - s_Reserve, 0.01f * s_Reserve, s_Reserve));
+        m_ReserveBase = 0.f;
+
+        if (m_Trace)
+            m_Trace("health reserve out");
+    }
+#endif
+}
+
+bool SdkWorld::HealthReserveIn() const {
+    return ReserveIn(LocalHealthObject()) > 0.f;
+}
+
 float SdkWorld::LocalHealth() const {
 #if COOP_LEGACY_SDK
     return -1.f;
 #else
-    if (!m_InScene)
+    const ZHM5Health* s_Health = LocalHealthObject();
+
+    if (!s_Health)
         return -1.f;
 
-    auto s_Player = SDK()->GetLocalPlayer();
+    const float s_Hp = s_Health->m_fHitPoints.Get();
 
-    if (!s_Player || !s_Player.m_pInterfaceRef || !s_Player.m_pInterfaceRef->m_pHealth)
-        return -1.f;
+    // With the reserve in: what's above it, a fraction of the old most; into the reserve (a hit
+    // that would have killed him) is next to nothing, still alive.
+    if (const float s_Reserve = ReserveIn(s_Health); s_Reserve > 0.f)
+        return s_Hp <= 0.f ? 0.f : std::clamp((s_Hp - s_Reserve) / s_Reserve, 0.001f, 1.f);
 
-    const ZHM5Health* s_Health = s_Player.m_pInterfaceRef->m_pHealth;
     const float s_Max = s_Health->m_fMaxHitPoints.Get();
 
     if (!(s_Max > 0.f))
         return -1.f;
 
-    return std::clamp(s_Health->m_fHitPoints.Get() / s_Max, 0.f, 1.f);
+    return std::clamp(s_Hp / s_Max, 0.f, 1.f);
 #endif
 }
 
@@ -6586,22 +6662,56 @@ bool SdkWorld::SetLocalHealth(float p_Fraction) {
     (void) p_Fraction;
     return false;
 #else
-    if (!m_InScene)
+    ZHM5Health* s_Health = LocalHealthObject();
+
+    if (!s_Health)
         return false;
 
-    auto s_Player = SDK()->GetLocalPlayer();
+    const float s_Fraction = std::clamp(p_Fraction, 0.f, 1.f);
 
-    if (!s_Player || !s_Player.m_pInterfaceRef || !s_Player.m_pInterfaceRef->m_pHealth)
-        return false;
+    if (const float s_Reserve = ReserveIn(s_Health); s_Reserve > 0.f) {
+        s_Health->m_fHitPoints.Set(s_Reserve + s_Fraction * s_Reserve);
+        return true;
+    }
 
-    ZHM5Health* s_Health = s_Player.m_pInterfaceRef->m_pHealth;
     const float s_Max = s_Health->m_fMaxHitPoints.Get();
 
     if (!(s_Max > 0.f))
         return false;
 
-    s_Health->m_fHitPoints.Set(std::clamp(p_Fraction, 0.f, 1.f) * s_Max);
+    s_Health->m_fHitPoints.Set(s_Fraction * s_Max);
     return true;
+#endif
+}
+
+// Test only: 47's health in the game's own terms (reserve and all), as a hit would leave it.
+bool SdkWorld::SetRawHealth(float p_Fraction) {
+#if COOP_LEGACY_SDK
+    (void) p_Fraction;
+    return false;
+#else
+    ZHM5Health* s_Health = LocalHealthObject();
+
+    if (!s_Health)
+        return false;
+
+    s_Health->m_fHitPoints.Set(std::max(0.f, p_Fraction) * s_Health->m_fMaxHitPoints.Get());
+    return true;
+#endif
+}
+
+std::string SdkWorld::DescribeHealth() const {
+#if COOP_LEGACY_SDK
+    return "none";
+#else
+    const ZHM5Health* s_Health = LocalHealthObject();
+
+    if (!s_Health)
+        return "none";
+
+    char s_Text[96];
+    std::snprintf(s_Text, sizeof(s_Text), "%.1f of %.1f, reserve %.1f", s_Health->m_fHitPoints.Get(), s_Health->m_fMaxHitPoints.Get(), ReserveIn(s_Health));
+    return s_Text;
 #endif
 }
 
@@ -6644,6 +6754,21 @@ bool SdkWorld::StartSpectate() {
     if (!s_Camera)
         return false;
 
+    // Not in a cutscene (its camera far from our 47): the screen is the scene's; and given back
+    // to it at the end, it would be stuck on that camera.
+    coop::Transform s_Local;
+    const auto s_Current = Functions::GetCurrentCamera->Call();
+
+    if (!s_Current || !GetLocalAvatar(s_Local))
+        return false;
+
+    {
+        const SMatrix s_M = s_Current->GetObjectToWorldMatrix();
+
+        if (coop::Distance({ s_M.Trans.x, s_M.Trans.y, s_M.Trans.z }, s_Local.pos) > 10.f)
+            return false;
+    }
+
     TEntityRef<IRenderDestinationEntity> s_Dest;
     Functions::ZCameraManager_GetActiveRenderDestinationEntity->Call(Globals::CameraManager, &s_Dest);
 
@@ -6661,8 +6786,7 @@ bool SdkWorld::StartSpectate() {
     }
 
     // Starting where the game's camera is, it glides over to the partner.
-    if (const auto s_Current = Functions::GetCurrentCamera->Call())
-        s_Camera->SetObjectToWorldMatrixFromEditor(s_Current->GetObjectToWorldMatrix());
+    s_Camera->SetObjectToWorldMatrixFromEditor(s_Current->GetObjectToWorldMatrix());
 
     s_Dest.m_pInterfaceRef->SetSource(&s_App.m_pFreeCamera01.m_entityRef);
     m_Spectating = true;
@@ -6706,6 +6830,24 @@ void SdkWorld::UpdateSpectate(float p_Dt, float p_Orbit) {
     if (!s_Stand || !s_Camera) {
         StopSpectate();
         return;
+    }
+
+    // The game put another camera on the screen (a cutscene): it's the game's now. Nothing given
+    // back (that would undo the game's choice); spectating starts again when it's over.
+    {
+        TEntityRef<IRenderDestinationEntity> s_Dest;
+        Functions::ZCameraManager_GetActiveRenderDestinationEntity->Call(Globals::CameraManager, &s_Dest);
+        const ZEntityRef* s_Source = s_Dest.m_pInterfaceRef ? s_Dest.m_pInterfaceRef->GetSource() : nullptr;
+
+        if (!s_Source || s_Source->GetEntity() != s_App.m_pFreeCamera01.m_entityRef.GetEntity()) {
+            m_Spectating = false;
+            m_SpectateSource = {};
+
+            if (m_Trace)
+                m_Trace("spectate: the game took the screen (a cutscene?)");
+
+            return;
+        }
     }
 
     m_SpectateOrbit = std::remainder(m_SpectateOrbit + p_Orbit, 6.2831853f);

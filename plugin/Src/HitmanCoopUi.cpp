@@ -302,6 +302,25 @@ void HitmanCoop::DrawOverlay(const SdkWorld::Overlay& p_Overlay, const coop::Ses
     ImDrawList* s_List = ImGui::GetBackgroundDrawList();
     const float s_Scale = m_OverlayScale;
     const Palette s_Palette = Colours(m_ColourBlind);
+
+    // Low health (with the reserve in the game's own red doesn't show): red from the edges, more
+    // as it gets lower; down, a slow pulse.
+    if (p_Overlay.lowHealth > 0.f || p_Overlay.down) {
+        const ImGuiViewport* s_View = ImGui::GetMainViewport();
+        const float s_Pulse = p_Overlay.down ? 0.75f + 0.25f * std::sin(static_cast<float>(Now()) * 2.5f) : 1.f;
+        const float s_Amount = (p_Overlay.down ? 1.f : p_Overlay.lowHealth) * s_Pulse;
+        const ImU32 s_Red = IM_COL32(150, 0, 0, static_cast<int>(170.f * s_Amount));
+        const ImU32 s_Clear = IM_COL32(150, 0, 0, 0);
+        const ImVec2 a = s_View->Pos;
+        const ImVec2 b(a.x + s_View->Size.x, a.y + s_View->Size.y);
+        const float s_W = s_View->Size.x * (0.08f + 0.10f * s_Amount);
+        const float s_H = s_View->Size.y * (0.08f + 0.10f * s_Amount);
+        s_List->AddRectFilledMultiColor(a, ImVec2(a.x + s_W, b.y), s_Red, s_Clear, s_Clear, s_Red);
+        s_List->AddRectFilledMultiColor(ImVec2(b.x - s_W, a.y), b, s_Clear, s_Red, s_Red, s_Clear);
+        s_List->AddRectFilledMultiColor(a, ImVec2(b.x, a.y + s_H), s_Red, s_Red, s_Clear, s_Clear);
+        s_List->AddRectFilledMultiColor(ImVec2(a.x, b.y - s_H), b, s_Clear, s_Clear, s_Red, s_Red);
+    }
+
     const auto Dist = [&](float p_Metres) {
         char s_Text[24];
         std::snprintf(s_Text, sizeof(s_Text), m_Feet ? "%.0f ft" : "%.0f m", m_Feet ? p_Metres * 3.28084f : p_Metres);
@@ -1919,7 +1938,8 @@ void HitmanCoop::DrawSettingsTab() {
         HelpMarker("A hit that leaves you nearly dead puts you down instead: your partner has 60 s to come and press the revive key "
                    "beside you, or you get up next to them. While down, the view follows your partner (the spectate key, F4, switches "
                    "back to your own 47). Only when you're both down does a death end the mission. Both players "
-                   "need it on (it is off unless you turn it on). A hit that kills outright from high health still kills.");
+                   "need it on (it is off unless you turn it on). A hit that would kill you outright puts you down too; an instant "
+                   "kill (a scripted death, a fall) still kills. Your low health shows as a red edge.");
 #endif
 #if COOP_SDK_VERSION >= 40201
         s_Changed |= ImGui::Checkbox("No quicksaves while together (loading one would put our games out of step)", &m_NoSaves);
